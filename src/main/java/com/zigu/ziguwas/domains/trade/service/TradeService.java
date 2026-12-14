@@ -15,6 +15,7 @@ import com.zigu.ziguwas.domains.trade.dto.response.BlockSource;
 import com.zigu.ziguwas.domains.trade.dto.response.ItemBlockRangeResDto;
 import com.zigu.ziguwas.domains.trade.entity.Trade;
 import com.zigu.ziguwas.domains.trade.entity.TradeStatus;
+import com.zigu.ziguwas.domains.trade.event.TradeChangedEvent;
 import com.zigu.ziguwas.domains.trade.repository.TradeRepository;
 import com.zigu.ziguwas.domains.user.entity.User;
 import com.zigu.ziguwas.domains.user.repository.UserRepository;
@@ -27,9 +28,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 @Service
 @RequiredArgsConstructor
@@ -70,6 +73,18 @@ public class TradeService {
      */
     private Trade getCurrentTrade(Long tradeId){
         return tradeRepository.findById(tradeId).orElseThrow(
+                () -> new CustomException(ErrorCode.TRADE_NOT_FOUND)
+        );
+    }
+
+    /**
+     * 상태를 바꾸기 위한 거래 불러오기 (행 잠금). 잠금 순서는 언제나 거래 → 물건.
+     *
+     * @param tradeId 거래ID
+     * @return 거래 엔티티
+     */
+    private Trade getTradeForUpdate(Long tradeId){
+        return tradeRepository.findByIdForUpdate(tradeId).orElseThrow(
                 () -> new CustomException(ErrorCode.TRADE_NOT_FOUND)
         );
     }
@@ -405,8 +420,8 @@ public class TradeService {
         // 1. 사용자 조회
         User user = getCurrentUser(details.getUsername());
 
-        // 2. 거래조회
-        Trade trade = getCurrentTrade(tradeId);
+        // 2. 거래조회 (자동 반납 완료와 동시에 처리되지 않도록 행 잠금)
+        Trade trade = getTradeForUpdate(tradeId);
 
         // 3. 매물 조회 (소프트 딜리트된 아이템이면 DELETED_ITEM 반환)
         Item item;
@@ -430,22 +445,8 @@ public class TradeService {
             throw new CustomException(ErrorCode.TRADE_STATUS_NOT_REQUESTED);
         }
 
-        // 6. 이 아이템에 이번에 반납하는 거래 말고도 여전히 진행 중인 다른 예약이 있는지
-        // (겹치지 않는 기간의 별도 승인 건) 상태를 바꾸기 전에 먼저 확인해둔다.
-        // trade.updateStatus() 이후에 조회하면 flush 시점에 따라 자기 자신이 아직
-        // IN_PROGRESS로 조회되어 오판할 수 있으므로, 반드시 상태 변경 전에 확인한다.
-        boolean stillHasOtherActiveTrade = tradeRepository.existsByItemAndTradeStatusInAndIdNot(
-                item, List.of(TradeStatus.IN_PROGRESS), trade.getId());
-
-        // 7. 상태변경
-        trade.updateStatus(TradeStatus.RETURNED);
-        if (stillHasOtherActiveTrade) {
-            item.updateItemStatus(ItemStatus.RENTING);
-        }
-
-        // 7. 변경 반영
-        itemRepository.save(item);
-        tradeRepository.save(trade);
+        // 6. 반납 처리
+        completeReturn(trade, item, user.getId());
 
         // 9. 임차인에게 반납 완료 알림 이벤트 발행
         eventPublisher.publishEvent(new NotificationCreatedEvent(
@@ -457,6 +458,112 @@ public class TradeService {
                 item.getId(),
                 item.getTitle()
         ));
+    }
+
+    /**
+     * 반납 처리 공통 로직. 반납 확인 버튼과 반납 신고 24시간 뒤 자동 완료가 같이 씁니다.
+     *
+     * @param trade 대여 중인 거래 (행 잠금으로 읽은 것)
+     * @param item 거래의 매물
+     * @param actorUserId 누른 사람. 자동 완료면 null
+     */
+    private void completeReturn(Trade trade, Item item, Long actorUserId) {
+        // 이 아이템에 이번에 반납하는 거래 말고도 여전히 진행 중인 다른 예약이 있는지
+        // (겹치지 않는 기간의 별도 승인 건) 상태를 바꾸기 전에 먼저 확인해둔다.
+        // trade.updateStatus() 이후에 조회하면 flush 시점에 따라 자기 자신이 아직
+        // IN_PROGRESS로 조회되어 오판할 수 있으므로, 반드시 상태 변경 전에 확인한다.
+        boolean stillHasOtherActiveTrade = tradeRepository.existsByItemAndTradeStatusInAndIdNot(
+                item, List.of(TradeStatus.IN_PROGRESS), trade.getId());
+
+        // 상태변경
+        trade.updateStatus(TradeStatus.RETURNED);
+        if (stillHasOtherActiveTrade) {
+            item.updateItemStatus(ItemStatus.RENTING);
+        }
+
+        // 변경 반영
+        itemRepository.save(item);
+        tradeRepository.save(trade);
+
+        eventPublisher.publishEvent(new TradeChangedEvent(trade.getId(), TradeChangedEvent.Type.RETURNED, actorUserId));
+    }
+
+    /**
+     * 무응답 신청 닫기 (스케줄러용). 시작일이 지나도록 응답이 없는 신청을 거절됨으로 바꿉니다.
+     *
+     * 알림은 보내지 않습니다. 돌려받은 거래로 호출하는 쪽이 같은 트랜잭션 안에서 보냅니다.
+     *
+     * @param tradeId 거래ID
+     * @param todayKst 한국 시간 기준 오늘
+     * @return 이번에 바꾼 거래. 그 사이 상태가 바뀌어 대상이 아니면 빈 값
+     */
+    @Transactional
+    public Optional<Trade> closeUnansweredRequest(Long tradeId, LocalDate todayKst) {
+        Trade trade = getTradeForUpdate(tradeId);
+        if (trade.getTradeStatus() != TradeStatus.REQUESTED || !trade.getTradeStdate().isBefore(todayKst)) {
+            return Optional.empty();
+        }
+
+        trade.updateStatus(TradeStatus.REJECTED);
+        tradeRepository.save(trade);
+
+        eventPublisher.publishEvent(new TradeChangedEvent(trade.getId(), TradeChangedEvent.Type.REJECTED, null));
+        return Optional.of(trade);
+    }
+
+    /**
+     * 전달 전 자동 종료 (스케줄러용). 반납일이 지나도록 물건 전달 완료가 없으면 거래 미진행으로 바꿉니다.
+     *
+     * 알림은 보내지 않습니다. 돌려받은 거래로 호출하는 쪽이 같은 트랜잭션 안에서 보냅니다.
+     *
+     * @param tradeId 거래ID
+     * @param todayKst 한국 시간 기준 오늘
+     * @return 이번에 바꾼 거래. 그 사이 상태가 바뀌어 대상이 아니면 빈 값
+     */
+    @Transactional
+    public Optional<Trade> closeNotProceeded(Long tradeId, LocalDate todayKst) {
+        Trade trade = getTradeForUpdate(tradeId);
+        if (!TradeStatus.BEFORE_HANDOVER.contains(trade.getTradeStatus()) || !trade.getTradeEndate().isBefore(todayKst)) {
+            return Optional.empty();
+        }
+
+        trade.updateStatus(TradeStatus.NOT_PROCEEDED);
+        releaseDemandItem(trade.getItem());
+        tradeRepository.save(trade);
+
+        eventPublisher.publishEvent(new TradeChangedEvent(trade.getId(), TradeChangedEvent.Type.NOT_PROCEEDED, null));
+        return Optional.of(trade);
+    }
+
+    /**
+     * 반납 신고 자동 완료 (스케줄러용). '반납했어요' 뒤 확인이 없는 거래를 반납 완료로 바꿉니다.
+     *
+     * 알림은 보내지 않습니다. 돌려받은 거래로 호출하는 쪽이 같은 트랜잭션 안에서 보냅니다.
+     *
+     * @param tradeId 거래ID
+     * @param reportedUntil 이 시각(UTC)까지 신고된 거래만 완료한다. 보통 지금 - 24시간
+     * @return 이번에 바꾼 거래. 그 사이 상태가 바뀌어 대상이 아니면 빈 값
+     */
+    @Transactional
+    public Optional<Trade> completeReportedReturn(Long tradeId, LocalDateTime reportedUntil) {
+        Trade trade = getTradeForUpdate(tradeId);
+        if (trade.getTradeStatus() != TradeStatus.IN_PROGRESS
+                || trade.getReturnReportedAt() == null
+                || trade.getReturnReportedAt().isAfter(reportedUntil)) {
+            return Optional.empty();
+        }
+
+        completeReturn(trade, trade.getItem(), null);
+        return Optional.of(trade);
+    }
+
+    // 물건을 넘기기 전에 끝난 요청글 거래는 다시 "구하는 중"으로 돌려 다른 제안을 받을 수 있게 한다.
+    // 빌려드려요 글은 수락해도 물건 상태를 바꾸지 않으므로 되돌릴 것이 없다.
+    private void releaseDemandItem(Item item) {
+        if (item.getPostType() == PostType.DEMAND) {
+            item.updateItemStatus(ItemStatus.REGISTERED);
+            itemRepository.save(item);
+        }
     }
 
     /**

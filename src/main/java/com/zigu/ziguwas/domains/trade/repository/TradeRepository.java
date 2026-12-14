@@ -17,6 +17,11 @@ import java.util.Optional;
 
 public interface TradeRepository extends JpaRepository<Trade, Long> {
 
+    // 거래 상태를 바꾸는 모든 경로(버튼·스케줄러)가 이 잠금 읽기로 시작해, 같은 거래를 동시에 바꾸지 못하게 한다
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT t FROM Trade t WHERE t.id = :tradeId")
+    Optional<Trade> findByIdForUpdate(@Param("tradeId") Long tradeId);
+
     // 특정 아이템에서 두 사용자 사이의 가장 최근 거래 조회 (채팅방 상대와의 거래 상태 표시용)
     Optional<Trade> findFirstByItemAndRenterIdAndRenteeIdOrderByIdDesc(Item item, Long renterId, Long renteeId);
 

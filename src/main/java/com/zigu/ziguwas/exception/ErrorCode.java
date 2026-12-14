@@ -64,6 +64,11 @@ public enum ErrorCode {
     INVALID_POST_TYPE(400, "해당 게시글 유형에서는 처리할 수 없는 요청입니다."),
     SELF_PROPOSAL_NOT_ALLOWED(400, "자신의 요청글에는 제안할 수 없습니다."),
     REQUESTER_NOT_MATCHED(400, "로그인정보와 요청글 작성자 정보가 일치하지 않습니다."),
+    TRADE_ROLE_NOT_ALLOWED(403, "이 거래에서 할 수 없는 동작입니다."),
+    TRADE_STATUS_NOT_ALLOWED(400, "지금 거래 상태에서는 할 수 없는 동작입니다."),
+    TRADE_REQUEST_EXPIRED(400, "시작일이 지난 신청은 수락할 수 없습니다."),
+    INVALID_APPOINTMENT(400, "약속 시각이 올바르지 않습니다. 지금 이후, 반납일 안의 시각을 선택해 주세요."),
+    INVALID_CANCEL_REASON(400, "취소 사유가 올바르지 않습니다."),
 
     // 등록자 대여 불가 차단 관련
     PAST_DATE_NOT_BLOCKABLE(400, "지난 날짜는 차단할 수 없습니다."),
