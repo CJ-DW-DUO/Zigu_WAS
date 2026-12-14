@@ -8,6 +8,7 @@ import com.zigu.ziguwas.domains.trade.entity.Trade;
 import com.zigu.ziguwas.domains.trade.entity.TradeStatus;
 import com.zigu.ziguwas.domains.trade.repository.TradeRepository;
 import com.zigu.ziguwas.domains.user.entity.User;
+import jakarta.persistence.EntityNotFoundException;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.context.ApplicationEventPublisher;
@@ -127,7 +128,9 @@ class TradeReturnReminderSchedulerTest {
     void 연체_첫날에만_다음_예약자에게_다음_거래_ID로_알린다() {
         Trade overdue = trade(5, TODAY.minusDays(1), 10, 20);
         supply(overdue);
-        nextReservationOf(overdue, trade(50, TODAY.plusDays(3), 10, 30));
+        Trade reserved = trade(50, TODAY.plusDays(3), 10, 30);
+        when(reserved.getTradeStatus()).thenReturn(TradeStatus.SCHEDULED);
+        nextReservationOf(overdue, reserved);
 
         List<NotificationCreatedEvent> events = run(overdue);
 
@@ -138,6 +141,60 @@ class TradeReturnReminderSchedulerTest {
         assertEquals("50", next.referenceId());
         assertEquals("앞서 빌린 분이 아직 카메라5을(를) 돌려주지 않았어요. 받기 어렵다면 '이전 대여 연체' 사유로 취소할 수 있어요.",
                 next.content());
+    }
+
+    @Test
+    void 다음_예약자가_아직_신청됨이면_철회할_수_있다고_안내() {
+        Trade overdue = trade(5, TODAY.minusDays(1), 10, 20);
+        supply(overdue);
+        Trade requested = trade(50, TODAY.plusDays(3), 10, 30);
+        when(requested.getTradeStatus()).thenReturn(TradeStatus.REQUESTED);
+        nextReservationOf(overdue, requested);
+
+        assertEquals("앞서 빌린 분이 아직 카메라5을(를) 돌려주지 않았어요. 받기 어렵다면 신청을 철회할 수 있어요.",
+                run(overdue).get(2).content());
+    }
+
+    @Test
+    void 다음_예약자가_수락됨이면_이전_대여_연체_사유로_취소_안내() {
+        Trade overdue = trade(5, TODAY.minusDays(1), 10, 20);
+        supply(overdue);
+        Trade accepted = trade(50, TODAY.plusDays(3), 10, 30);
+        when(accepted.getTradeStatus()).thenReturn(TradeStatus.ACCEPTED);
+        nextReservationOf(overdue, accepted);
+
+        assertEquals("앞서 빌린 분이 아직 카메라5을(를) 돌려주지 않았어요. 받기 어렵다면 '이전 대여 연체' 사유로 취소할 수 있어요.",
+                run(overdue).get(2).content());
+    }
+
+    @Test
+    void 저녁_알림은_한_거래가_실패해도_나머지를_보낸다() {
+        Trade broken = trade(1, TODAY.plusDays(2), 10, 20);
+        when(broken.getItem()).thenThrow(new EntityNotFoundException("지워진 물건"));
+        Trade handover = trade(2, TODAY.plusDays(2), 11, 21);
+        Trade brokenDue = trade(3, TODAY.plusDays(1), 12, 22);
+        when(brokenDue.getItem()).thenThrow(new EntityNotFoundException("지워진 물건"));
+        Trade due = trade(4, TODAY.plusDays(1), 13, 23);
+        when(tradeRepository.findAllByTradeStatusInAndTradeStdate(TradeStatus.BEFORE_HANDOVER, TODAY))
+                .thenReturn(List.of(broken, handover));
+        when(tradeRepository.findAllByTradeStatusAndTradeEndate(TradeStatus.IN_PROGRESS, TODAY.plusDays(1)))
+                .thenReturn(List.of(brokenDue, due));
+
+        scheduler.remindEvening(TODAY);
+
+        assertEquals(List.of(11L, 23L), published().stream().map(NotificationCreatedEvent::receiverUserId).toList());
+    }
+
+    @Test
+    void 다음_예약자_알림이_실패해도_다음_거래의_반납_알림은_나간다() {
+        Trade first = trade(1, TODAY.minusDays(1), 10, 20);
+        supply(first);
+        Item item = first.getItem();
+        when(tradeRepository.findFirstByItemAndTradeStatusInAndTradeStdateAfterOrderByTradeStdateAsc(
+                item, List.of(TradeStatus.REQUESTED, TradeStatus.ACCEPTED, TradeStatus.SCHEDULED), TODAY.minusDays(1)))
+                .thenThrow(new EntityNotFoundException("지워진 거래"));
+
+        assertEquals(4, run(first, trade(2, TODAY, 11, 21)).size());
     }
 
     @Test

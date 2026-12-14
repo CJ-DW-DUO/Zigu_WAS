@@ -48,7 +48,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @EnabledIfEnvironmentVariable(named = "ZIGU_VERIFY_STEP", matches = "tradeflow")
-@Import({TradeAutoCloseScheduler.class, TradeService.class, ItemBlockService.class})
+@Import({TradeAutoCloseScheduler.class, TradeReturnReminderScheduler.class, TradeService.class, ItemBlockService.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 @RecordApplicationEvents
 class TradeAutoClosePgTest {
@@ -60,6 +60,7 @@ class TradeAutoClosePgTest {
     @Autowired TradeRepository trades;
     @Autowired TradeService tradeService;
     @Autowired TradeAutoCloseScheduler scheduler;
+    @Autowired TradeReturnReminderScheduler reminder;
     @Autowired TransactionTemplate tx;
     @Autowired EntityManager em;
     @Autowired ApplicationEvents events;
@@ -86,8 +87,8 @@ class TradeAutoClosePgTest {
     @AfterEach
     void tearDown() {
         tx.executeWithoutResult(status -> {
-            delete("delete from trade where item_id = ?1", item.getId());
-            delete("delete from item where item_id = ?1", item.getId());
+            delete("delete from trade where renter_id in (select id from users where univ_id = ?1)", univ.getUnivId());
+            delete("delete from item where user_id in (select id from users where univ_id = ?1)", univ.getUnivId());
             delete("delete from users where univ_id = ?1", univ.getUnivId());
             delete("delete from university where univ_id = ?1", univ.getUnivId());
         });
@@ -206,6 +207,25 @@ class TradeAutoClosePgTest {
 
         assertEquals(TradeStatus.RETURNED, load(id).getTradeStatus());
         assertEquals(2, notificationCount()); // 양쪽 1건씩
+    }
+
+    @Test
+    void 지워진_물건의_거래가_있어도_나머지_알림은_나가고_커밋된다() {
+        save(TradeStatus.SCHEDULED, DAY, DAY.plusDays(1), null);
+        tx.executeWithoutResult(status -> delete("update item set is_deleted = true where item_id = ?1", item.getId()));
+        item = tx.execute(status -> {
+            Item other = Item.builder().user(renter).title("삼각대").category(ItemCategory.ETC)
+                    .description("설명").dayPerPrice(1000L).build();
+            em.persist(other);
+            return other;
+        });
+        save(TradeStatus.SCHEDULED, DAY, DAY.plusDays(1), null);
+
+        // 트랜잭션이 롤백 전용이 됐다면 커밋에서 예외가 난다 (알림은 커밋 뒤에 저장된다)
+        tx.executeWithoutResult(status -> reminder.remindEvening(DAY));
+
+        assertEquals(List.of("삼각대"), events.stream(NotificationCreatedEvent.class)
+                .map(NotificationCreatedEvent::itemTitle).toList());
     }
 
     private static void sleep() {

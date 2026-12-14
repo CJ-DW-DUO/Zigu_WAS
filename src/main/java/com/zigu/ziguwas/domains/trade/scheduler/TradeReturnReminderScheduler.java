@@ -17,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.function.Function;
 
 /**
  * 반납일이 오늘이거나 이미 지났는데 아직 반납 처리되지 않은 거래를 매일 찾아
@@ -86,9 +87,10 @@ public class TradeReturnReminderScheduler {
 
             // 다음 예약자에게는 연체 첫날에만 알린다
             if (endDate.isEqual(today.minusDays(1))) {
-                notifyNextReserver(trade, "앞선 대여 반납 지연",
-                        "앞서 빌린 분이 아직 " + trade.getItem().getTitle()
-                                + "을(를) 돌려주지 않았어요. 받기 어렵다면 '이전 대여 연체' 사유로 취소할 수 있어요.");
+                runIsolated(trade, () -> notifyNextReserver(trade, "앞선 대여 반납 지연",
+                        // 수락 전(신청됨)에는 사유 취소가 없고 신청 철회만 할 수 있다
+                        status -> "앞서 빌린 분이 아직 " + trade.getItem().getTitle() + "을(를) 돌려주지 않았어요. 받기 어렵다면 "
+                                + (status == TradeStatus.REQUESTED ? "신청을 철회할 수 있어요." : "'이전 대여 연체' 사유로 취소할 수 있어요.")));
             }
         }
 
@@ -108,8 +110,8 @@ public class TradeReturnReminderScheduler {
         // 1. 오늘이 시작일인데 아직 전달 완료가 없는 거래 → 빌려주는 사람에게 확인 요청
         List<Trade> handoverTrades = tradeRepository.findAllByTradeStatusInAndTradeStdate(TradeStatus.BEFORE_HANDOVER, today);
         for (Trade trade : handoverTrades) {
-            notify(trade, trade.getRenter(), NotificationType.TRADE_HANDOVER_CHECK, "물건 전달 확인",
-                    "오늘 " + trade.getItem().getTitle() + "을(를) 전달하셨나요? 전달했다면 '물건 전달 완료'를 눌러 주세요.");
+            runIsolated(trade, () -> notify(trade, trade.getRenter(), NotificationType.TRADE_HANDOVER_CHECK, "물건 전달 확인",
+                    "오늘 " + trade.getItem().getTitle() + "을(를) 전달하셨나요? 전달했다면 '물건 전달 완료'를 눌러 주세요."));
         }
 
         // 2. 내일이 반납일인 거래 → 빌린 사람과 다음 예약자
@@ -117,10 +119,21 @@ public class TradeReturnReminderScheduler {
             if (trade.getReturnReportedAt() != null) {
                 continue;
             }
-            notify(trade, trade.getRentee(), NotificationType.RETURN_OVERDUE_RENTEE, "내일이 반납일이에요",
-                    "내일이 " + trade.getItem().getTitle() + " 반납일이에요.");
-            notifyNextReserver(trade, "앞선 대여 반납 안내",
-                    "앞서 빌린 분의 반납일이 내일이에요. 늦어지면 바로 알려 드릴게요.");
+            runIsolated(trade, () -> {
+                notify(trade, trade.getRentee(), NotificationType.RETURN_OVERDUE_RENTEE, "내일이 반납일이에요",
+                        "내일이 " + trade.getItem().getTitle() + " 반납일이에요.");
+                notifyNextReserver(trade, "앞선 대여 반납 안내",
+                        status -> "앞서 빌린 분의 반납일이 내일이에요. 늦어지면 바로 알려 드릴게요.");
+            });
+        }
+    }
+
+    // 한 거래의 알림이 실패해도(지워진 물건 등) 그날 나머지 거래는 보낸다
+    private void runIsolated(Trade trade, Runnable notification) {
+        try {
+            notification.run();
+        } catch (Exception e) {
+            log.error("거래 알림 실패 - tradeId={}", trade.getId(), e);
         }
     }
 
@@ -128,13 +141,14 @@ public class TradeReturnReminderScheduler {
      * 같은 물건을 다음에 빌릴 사람에게 알립니다. 다음 예약은 빌려드려요 글에만 있습니다.
      * 알림을 누르면 받는 사람의 거래가 열려야 해서 다음 거래의 ID 를 싣습니다.
      */
-    private void notifyNextReserver(Trade trade, String title, String content) {
+    private void notifyNextReserver(Trade trade, String title, Function<TradeStatus, String> contentByNextStatus) {
         if (trade.getItem().getPostType() != PostType.SUPPLY) {
             return;
         }
         tradeRepository.findFirstByItemAndTradeStatusInAndTradeStdateAfterOrderByTradeStdateAsc(
                         trade.getItem(), WAITING_STATUSES, trade.getTradeEndate())
-                .ifPresent(next -> notify(next, next.getRentee(), NotificationType.TRADE_NEXT_RESERVATION, title, content));
+                .ifPresent(next -> notify(next, next.getRentee(), NotificationType.TRADE_NEXT_RESERVATION, title,
+                        contentByNextStatus.apply(next.getTradeStatus())));
     }
 
     private void notify(Trade trade, User receiver, NotificationType type, String title, String content) {
