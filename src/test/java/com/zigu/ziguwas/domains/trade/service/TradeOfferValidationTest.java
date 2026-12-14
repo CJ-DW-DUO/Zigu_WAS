@@ -3,9 +3,11 @@ package com.zigu.ziguwas.domains.trade.service;
 import com.zigu.ziguwas.config.Kst;
 import com.zigu.ziguwas.domains.block.repository.BlockRepository;
 import com.zigu.ziguwas.domains.item.entity.Item;
+import com.zigu.ziguwas.domains.item.entity.ItemStatus;
 import com.zigu.ziguwas.domains.item.entity.PostType;
 import com.zigu.ziguwas.domains.item.repository.ItemRepository;
 import com.zigu.ziguwas.domains.trade.dto.request.TradeOfferReqDto;
+import com.zigu.ziguwas.domains.trade.dto.request.TradeProposeReqDto;
 import com.zigu.ziguwas.domains.trade.entity.Trade;
 import com.zigu.ziguwas.domains.trade.entity.TradeStatus;
 import com.zigu.ziguwas.domains.trade.repository.TradeRepository;
@@ -20,6 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -116,6 +119,27 @@ class TradeOfferValidationTest {
         order.verify(itemRepository).findByIdForUpdate(10L);
         order.verify(tradeRepository).existsOverlappingTrade(item, TradeStatus.ACTIVE, today, today.plusDays(1));
         verify(tradeRepository, never()).save(any());
+    }
+
+    @Test
+    void 희망_시작일이_지난_요청글에는_제안할_수_없다() {
+        LocalDate today = Kst.today();
+        // 여기서는 로그인한 rentee 가 제안하는 사람이고, renter 가 요청글 작성자다
+        when(item.getPostType()).thenReturn(PostType.DEMAND);
+        when(item.getItemStatus()).thenReturn(ItemStatus.REGISTERED);
+        when(item.getDesiredStartDate()).thenReturn(today.minusDays(1));
+        when(item.getDesiredEndDate()).thenReturn(today.plusDays(1));
+        TradeProposeReqDto dto = new TradeProposeReqDto();
+        ReflectionTestUtils.setField(dto, "itemId", 10L);
+
+        CustomException e = assertThrows(CustomException.class, () -> service.proposeToDemand(details, dto));
+
+        assertEquals(ErrorCode.TRADE_PAST_DATE, e.getErrorCode());
+        verify(tradeRepository, never()).save(any());
+
+        // 시작일 당일까지는 제안할 수 있다 (수락 규칙과 같은 기준)
+        when(item.getDesiredStartDate()).thenReturn(today);
+        assertEquals(99L, service.proposeToDemand(details, dto));
     }
 
     @Test
