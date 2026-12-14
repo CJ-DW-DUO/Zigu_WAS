@@ -3,7 +3,9 @@ package com.zigu.ziguwas.domains.trade.service;
 import com.zigu.ziguwas.domains.block.repository.BlockRepository;
 import com.zigu.ziguwas.domains.trade.dto.response.ItemBlockRangeResDto;
 import com.zigu.ziguwas.domains.item.entity.Item;
+import com.zigu.ziguwas.domains.item.entity.PostType;
 import com.zigu.ziguwas.domains.item.repository.ItemRepository;
+import com.zigu.ziguwas.domains.trade.entity.TradeStatus;
 import com.zigu.ziguwas.domains.trade.repository.TradeRepository;
 import com.zigu.ziguwas.domains.university.entity.University;
 import com.zigu.ziguwas.domains.user.entity.User;
@@ -22,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -65,5 +68,20 @@ class BlockRangesUniversityTest {
         ItemBlockRangeResDto res = service.getBlockRanges(10L, 1L, LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 10));
 
         assertNotNull(res);
+    }
+
+    @Test
+    void 공급글은_신청부터_요청글은_수락부터_기간이_잠긴다() {
+        Item item = itemOfUniv(1L);
+        LocalDate from = LocalDate.of(2026, 12, 1);
+        LocalDate to = LocalDate.of(2026, 12, 10);
+
+        when(item.getPostType()).thenReturn(PostType.SUPPLY);
+        service.getBlockRanges(10L, 1L, from, to);
+        verify(tradeRepository).findOverlappingTrades(item, TradeStatus.ACTIVE, from, to);
+
+        when(item.getPostType()).thenReturn(PostType.DEMAND);
+        service.getBlockRanges(10L, 1L, from, to);
+        verify(tradeRepository).findOverlappingTrades(item, TradeStatus.AGREED, from, to);
     }
 }

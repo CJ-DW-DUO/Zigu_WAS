@@ -679,7 +679,7 @@ public class AuthService {
      */
     @Transactional(readOnly = true)
     public WithdrawalCheckResDto getWithdrawalStatus(Long userId) {
-        List<Trade> trades = tradeRepository.findAllByUserIdInvolvedAndStatus(userId, TradeStatus.IN_PROGRESS);
+        List<Trade> trades = tradeRepository.findAllByUserIdInvolvedAndStatusIn(userId, TradeStatus.AGREED);
 
         List<OngoingTradeResDto> ongoingTradeDtos = trades.stream()
                 .map(OngoingTradeResDto::from)
@@ -700,7 +700,7 @@ public class AuthService {
                 .orElseThrow(() -> new CustomException(ErrorCode.USER_NOT_FOUND));
 
         // 진행 중 거래 존재 시 예외 발생
-        List<Trade> activeTrades = tradeRepository.findAllByUserIdInvolvedAndStatus(userId, TradeStatus.IN_PROGRESS);
+        List<Trade> activeTrades = tradeRepository.findAllByUserIdInvolvedAndStatusIn(userId, TradeStatus.AGREED);
         if (!activeTrades.isEmpty()) {
             throw new CustomException(ErrorCode.WITHDRAW_ACTIVE_TRADE_EXISTS);
         }
@@ -734,11 +734,11 @@ public class AuthService {
     private void cleanUpWithdrawnUserData(Long userId) {
 
         // 1. 본인 물건 삭제 (아이템 삭제와 같은 소프트 삭제, 이미지도 함께 삭제 처리)
-        // 대기 중(REQUESTED)·대여 중(IN_PROGRESS) 거래가 걸린 물건은 상대방의 거래 내역이 삭제된 물건을 가리키게 되므로 지우지 않고 남겨 둔다.
+        // 끝나지 않은 거래(신청됨~대여 중)가 걸린 물건은 상대방의 거래 내역이 삭제된 물건을 가리키게 되므로 지우지 않고 남겨 둔다.
         // 남겨 둘 물건은 조회 단계에서 빼서 아예 불러오지 않는다. 불러와 두면 뒤에서 사용자를 삭제할 때
         // 삭제된 사용자를 참조하는 엔티티로 남아 커밋 시점에 TransientObjectException 이 난다.
         List<Item> items = itemListRepository.findAllWithoutActiveTradeByUserId(
-                userId, List.of(TradeStatus.REQUESTED, TradeStatus.IN_PROGRESS));
+                userId, TradeStatus.ACTIVE);
         // 남겨 둔 물건 수 확인용 (삭제 처리 전에 세야 한다. 처리 뒤에 세면 삭제된 물건이 빠져 값이 틀어진다)
         long skippedCount = itemListRepository.countByUserId(userId) - items.size();
         List<String> imageUrlsToDelete = new ArrayList<>();

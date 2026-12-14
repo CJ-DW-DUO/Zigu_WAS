@@ -1,21 +1,29 @@
 package com.zigu.ziguwas.domains.trade.controller;
 
 import com.zigu.ziguwas.domains.trade.api.TradeApi;
+import com.zigu.ziguwas.domains.trade.dto.request.TradeAppointmentReqDto;
+import com.zigu.ziguwas.domains.trade.dto.request.TradeCancelReqDto;
 import com.zigu.ziguwas.domains.trade.dto.request.TradeOfferReqDto;
 import com.zigu.ziguwas.domains.trade.dto.request.TradeProposeReqDto;
+import com.zigu.ziguwas.domains.trade.dto.response.TradeCancelReasonResDto;
+import com.zigu.ziguwas.domains.trade.entity.TradeCancelReason;
 import com.zigu.ziguwas.domains.trade.service.TradeService;
 import com.zigu.ziguwas.security.CustomUserDetails;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.net.URI;
+import java.util.Arrays;
+import java.util.List;
 
 @RestController
 @RequiredArgsConstructor
@@ -109,6 +117,90 @@ public class TradeController implements TradeApi {
     ){
         tradeService.returnTradeCheck(details, tradeId);
         return ResponseEntity.ok().build();
+    }
+
+    /**
+     * 신청 철회 API (수락 전, 신청한 사람)
+     */
+    @PostMapping("/{tradeId}/withdraw")
+    public ResponseEntity<?> withdraw(
+            @AuthenticationPrincipal CustomUserDetails details,
+            @PathVariable Long tradeId
+    ){
+        tradeService.withdraw(details, tradeId);
+        return ResponseEntity.ok().build();
+    }
+
+    /**
+     * 약속 확정·수정 API (글쓴이)
+     */
+    @PutMapping("/{tradeId}/appointment")
+    public ResponseEntity<?> setAppointment(
+            @AuthenticationPrincipal CustomUserDetails details,
+            @PathVariable Long tradeId,
+            @RequestBody TradeAppointmentReqDto dto
+    ){
+        tradeService.setAppointment(details, tradeId, dto);
+        return ResponseEntity.ok().build();
+    }
+
+    /**
+     * 물건 전달 완료 API (빌려주는 사람)
+     */
+    @PostMapping("/{tradeId}/hand-over")
+    public ResponseEntity<?> handOver(
+            @AuthenticationPrincipal CustomUserDetails details,
+            @PathVariable Long tradeId
+    ){
+        tradeService.handOver(details, tradeId);
+        return ResponseEntity.ok().build();
+    }
+
+    /**
+     * 사유 취소 API (수락 후 전달 전, 거래 당사자)
+     */
+    @PostMapping("/{tradeId}/cancel")
+    public ResponseEntity<?> cancel(
+            @AuthenticationPrincipal CustomUserDetails details,
+            @PathVariable Long tradeId,
+            @RequestBody TradeCancelReqDto dto
+    ){
+        tradeService.cancel(details, tradeId, dto);
+        return ResponseEntity.ok().build();
+    }
+
+    /**
+     * 반납했어요 API (빌린 사람)
+     */
+    @PostMapping("/{tradeId}/return-report")
+    public ResponseEntity<?> reportReturn(
+            @AuthenticationPrincipal CustomUserDetails details,
+            @PathVariable Long tradeId
+    ){
+        tradeService.reportReturn(details, tradeId);
+        return ResponseEntity.ok().build();
+    }
+
+    /**
+     * 아직 못 받았어요 API (빌려주는 사람)
+     */
+    @PostMapping("/{tradeId}/return-dispute")
+    public ResponseEntity<?> disputeReturn(
+            @AuthenticationPrincipal CustomUserDetails details,
+            @PathVariable Long tradeId
+    ){
+        tradeService.disputeReturn(details, tradeId);
+        return ResponseEntity.ok().build();
+    }
+
+    /**
+     * 취소 사유 목록 API
+     */
+    @GetMapping("/cancel-reasons")
+    public ResponseEntity<List<TradeCancelReasonResDto>> getCancelReasons(){
+        return ResponseEntity.ok(Arrays.stream(TradeCancelReason.values())
+                .map(TradeCancelReasonResDto::from)
+                .toList());
     }
 
 }

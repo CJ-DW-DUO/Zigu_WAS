@@ -100,6 +100,97 @@ public class Trade {
     @Column(name = "returned_at")
     private LocalDateTime returnedAt;
 
+    // 약속 시각·장소. 시각은 다른 시각 칸처럼 UTC 로 저장하고, 장소는 수락할 때 글의 희망 장소로 미리 채운다
+    @Column(name = "appointment_at")
+    private LocalDateTime appointmentAt;
+
+    @Column(name = "appointment_place", length = 100)
+    private String appointmentPlace;
+
+    // 빌려주는 사람이 '물건 전달 완료'를 누른 시각
+    @Column(name = "handed_over_at")
+    private LocalDateTime handedOverAt;
+
+    // 빌린 사람이 '반납했어요'를 누른 시각. 값이 있으면 연체 계산을 멈춘다
+    @Column(name = "return_reported_at")
+    private LocalDateTime returnReportedAt;
+
+    @Column(name = "canceled_at")
+    private LocalDateTime canceledAt;
+
+    // 탈퇴한 사용자도 남겨야 해서 연관관계 없이 ID 값만 저장한다
+    @Column(name = "canceled_by_user_id")
+    private Long canceledByUserId;
+
+    // TradeCancelReason 코드. enum 칸으로 두면 DB CHECK 제약이 생겨 사유를 바꿀 때마다 SQL 이 필요해 문자열로 둔다
+    @Column(name = "cancel_reason", length = 30)
+    private String cancelReason;
+
+    @Column(name = "cancel_reason_detail", length = 100)
+    private String cancelReasonDetail;
+
+    /** 글쓴이(수락·거절·약속 확정하는 사람). 요청글 거래는 빌리는 사람이 글쓴이다. */
+    public User getAuthor() {
+        return proposedByRenter ? rentee : renter;
+    }
+
+    /** 신청(제안)한 사람 */
+    public User getApplicant() {
+        return proposedByRenter ? renter : rentee;
+    }
+
+    /**
+     * 연체 여부. 반납일 당일은 연체가 아니고, '반납했어요'를 누르면 계산을 멈춘다.
+     *
+     * @param todayKst 한국 시간 기준 오늘
+     */
+    public boolean isOverdue(LocalDate todayKst) {
+        return tradeStatus == TradeStatus.IN_PROGRESS
+                && returnReportedAt == null
+                && todayKst.isAfter(tradeEndate);
+    }
+
+    /**
+     * 약속을 확정하거나 바꿉니다. 장소를 비워 보내면 기존 값을 유지합니다.
+     */
+    public void schedule(LocalDateTime appointmentAtUtc, String place) {
+        this.tradeStatus = TradeStatus.SCHEDULED;
+        this.appointmentAt = appointmentAtUtc;
+        updateAppointmentPlace(place);
+    }
+
+    public void updateAppointmentPlace(String place) {
+        if (place != null && !place.isBlank()) {
+            this.appointmentPlace = place;
+        }
+    }
+
+    /** 물건 전달 완료. 이때부터 대여 중이다. */
+    public void handOver() {
+        updateStatus(TradeStatus.IN_PROGRESS);
+        this.handedOverAt = LocalDateTime.now();
+    }
+
+    public void reportReturn() {
+        this.returnReportedAt = LocalDateTime.now();
+    }
+
+    /** 빌려준 사람이 아직 못 받았다고 하면 신고를 지워 연체 계산을 다시 시작한다. */
+    public void disputeReturn() {
+        this.returnReportedAt = null;
+    }
+
+    /**
+     * 신청 철회(사유 없음) 또는 사유 취소.
+     */
+    public void cancel(Long userId, String reason, String reasonDetail) {
+        this.tradeStatus = TradeStatus.CANCELED;
+        this.canceledAt = LocalDateTime.now();
+        this.canceledByUserId = userId;
+        this.cancelReason = reason;
+        this.cancelReasonDetail = reasonDetail;
+    }
+
     /**
      * 거래 상태를 변경하고 아이템의 상태도 함께 제어합니다.
      * @param newTradeStatus 변경할 거래 상태
