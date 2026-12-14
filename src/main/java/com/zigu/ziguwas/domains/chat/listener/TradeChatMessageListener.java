@@ -1,6 +1,7 @@
 package com.zigu.ziguwas.domains.chat.listener;
 
 import com.zigu.ziguwas.config.Kst;
+import com.zigu.ziguwas.domains.block.repository.BlockRepository;
 import com.zigu.ziguwas.domains.chat.dto.ChatSendInfoDto;
 import com.zigu.ziguwas.domains.chat.entity.ChatMessage;
 import com.zigu.ziguwas.domains.chat.entity.ChatParticipant;
@@ -47,11 +48,13 @@ public class TradeChatMessageListener {
     private final ChatMessageRepository chatMessageRepository;
     private final ChatParticipantRepository chatParticipantRepository;
     private final UserRepository userRepository;
+    private final BlockRepository blockRepository;
     private final ApplicationEventPublisher eventPublisher;
     private final SimpMessageSendingOperations messagingTemplate;
 
     /**
-     * 거래 트랜잭션 안에서 시스템 메시지를 저장합니다. 채팅방이 없으면 만들지 않고 건너뜁니다.
+     * 거래 트랜잭션 안에서 시스템 메시지를 저장합니다.
+     * 채팅방이 없거나 두 사람 사이에 차단이 있으면 아무것도 하지 않고 건너뜁니다.
      *
      * @param event 거래 변경 이벤트
      */
@@ -66,6 +69,11 @@ public class TradeChatMessageListener {
                 .findByItemIdAndRequesterId(trade.getItem().getId(), trade.getApplicant().getId())
                 .orElse(null);
         if (room == null) {
+            return;
+        }
+
+        // 어느 한쪽이라도 차단했으면 메시지도 남기지 않고 나간 방을 되살리지도 않는다. 거래 알림은 거래 쪽에서 따로 나간다.
+        if (blockRepository.existsBlockBetween(trade.getRenter().getId(), trade.getRentee().getId())) {
             return;
         }
 

@@ -1,5 +1,6 @@
 package com.zigu.ziguwas.domains.chat.listener;
 
+import com.zigu.ziguwas.domains.block.repository.BlockRepository;
 import com.zigu.ziguwas.domains.chat.dto.ChatSendInfoDto;
 import com.zigu.ziguwas.domains.chat.entity.ChatMessage;
 import com.zigu.ziguwas.domains.chat.entity.ChatParticipant;
@@ -60,6 +61,7 @@ class TradeChatMessageListenerTest {
     @Mock ChatMessageRepository chatMessageRepository;
     @Mock ChatParticipantRepository chatParticipantRepository;
     @Mock UserRepository userRepository;
+    @Mock BlockRepository blockRepository;
     @Mock ApplicationEventPublisher eventPublisher;
     @Mock SimpMessageSendingOperations messagingTemplate;
     @InjectMocks TradeChatMessageListener listener;
@@ -142,6 +144,18 @@ class TradeChatMessageListenerTest {
         verifyNoInteractions(chatMessageRepository, chatParticipantRepository, eventPublisher, messagingTemplate);
     }
 
+    @Test
+    void 차단_관계면_저장_전송_재참여_재개방_모두_건너뛴다() {
+        when(blockRepository.existsBlockBetween(10L, 20L)).thenReturn(true);
+        room.close(LocalDateTime.now());
+
+        listener.saveSystemMessage(new TradeChangedEvent(100L, Type.CANCELED, 10L));
+
+        assertNotNull(room.getClosedAt());
+        verify(chatRoomRepository, never()).save(any());
+        verifyNoInteractions(chatMessageRepository, chatParticipantRepository, eventPublisher, messagingTemplate);
+    }
+
     // 요청글 거래의 채팅방 요청자는 제안한 사람(renter)이다.
     @Test
     void 요청글_거래는_제안한_사람의_채팅방을_찾는다() {
@@ -178,7 +192,7 @@ class TradeChatMessageListenerTest {
             context.register(TransactionConfig.class);
             context.registerBean(TradeChatMessageListener.class, () -> new TradeChatMessageListener(tradeRepository,
                     chatRoomRepository, chatMessageRepository, chatParticipantRepository, userRepository,
-                    context, messagingTemplate));
+                    blockRepository, context, messagingTemplate));
             context.refresh();
             TransactionTemplate tx = new TransactionTemplate(new NoDbTransactionManager());
             when(chatMessageRepository.save(any())).thenAnswer(invocation -> {

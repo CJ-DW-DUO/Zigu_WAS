@@ -44,13 +44,26 @@ public interface ChatApi {
                                     {
                                       "content": [
                                         {
+                                          "messageId": "2",
+                                          "chatRoomId": "1",
+                                          "senderId": null,
+                                          "senderName": null,
+                                          "message": "거래가 수락됐어요. 약속 카드에서 시간을 정해 주세요.",
+                                          "timestamp": "2026-04-27T14:35:00",
+                                          "imageUrl": null,
+                                          "messageType": "TRADE_ACCEPTED",
+                                          "tradeId": 7
+                                        },
+                                        {
                                           "messageId": "1",
                                           "chatRoomId": "1",
                                           "senderId": 3,
                                           "senderName": "홍길동",
                                           "message": "안녕하세요",
                                           "timestamp": "2026-04-27T14:30:00",
-                                          "imageUrl": null
+                                          "imageUrl": null,
+                                          "messageType": null,
+                                          "tradeId": null
                                         }
                                       ],
                                       "last": true
@@ -80,7 +93,21 @@ public interface ChatApi {
                                       "imageUrl": "https://example.com/item.jpg",
                                       "postType": "SUPPLY",
                                       "userRole": "RENTEE",
-                                      "tradeStatus": "REQUESTED"
+                                      "tradeStatus": "SCHEDULED",
+                                      "tradeId": 7,
+                                      "tradeStartDate": "2026-05-04",
+                                      "tradeEndDate": "2026-05-05",
+                                      "appointmentAt": "2026-05-04T06:00:00",
+                                      "appointmentPlace": "학생회관 앞",
+                                      "handedOverAt": null,
+                                      "returnReportedAt": null,
+                                      "overdue": false,
+                                      "cancelReason": null,
+                                      "cancelReasonLabel": null,
+                                      "cancelReasonDetail": null,
+                                      "canceledByMe": null,
+                                      "isAuthor": false,
+                                      "myActions": ["CANCEL"]
                                     }
                                     """))
             ),
