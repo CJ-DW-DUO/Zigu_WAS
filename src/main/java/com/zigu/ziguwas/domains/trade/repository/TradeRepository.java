@@ -12,6 +12,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -114,4 +115,33 @@ public interface TradeRepository extends JpaRepository<Trade, Long> {
             @Param("startDate") LocalDate startDate,
             @Param("endDate") LocalDate endDate
     );
+
+    // ── 스케줄러 조회 ─────────────────────────────────────
+    // 상태를 바꾸는 작업의 후보는 ID 만 뽑는다. 엔티티를 미리 올려 두면 거래별 잠금 읽기 뒤에도 옛 값이 남을 수 있다
+
+    @Query("SELECT t.id FROM Trade t WHERE t.tradeStatus IN :statuses AND t.tradeStdate < :date")
+    List<Long> findIdsByStatusInAndStartDateBefore(
+            @Param("statuses") List<TradeStatus> statuses,
+            @Param("date") LocalDate date
+    );
+
+    @Query("SELECT t.id FROM Trade t WHERE t.tradeStatus IN :statuses AND t.tradeEndate < :date")
+    List<Long> findIdsByStatusInAndEndDateBefore(
+            @Param("statuses") List<TradeStatus> statuses,
+            @Param("date") LocalDate date
+    );
+
+    @Query("SELECT t.id FROM Trade t WHERE t.tradeStatus = :status AND t.returnReportedAt <= :reportedUntil")
+    List<Long> findIdsByStatusAndReturnReportedUntil(
+            @Param("status") TradeStatus status,
+            @Param("reportedUntil") LocalDateTime reportedUntil
+    );
+
+    List<Trade> findAllByTradeStatusInAndTradeStdate(List<TradeStatus> statuses, LocalDate date);
+
+    List<Trade> findAllByTradeStatusAndTradeEndate(TradeStatus tradeStatus, LocalDate date);
+
+    // 다음 예약자: 같은 물건에서 주어진 날짜보다 뒤에 시작하는 가장 이른 거래
+    Optional<Trade> findFirstByItemAndTradeStatusInAndTradeStdateAfterOrderByTradeStdateAsc(
+            Item item, List<TradeStatus> statuses, LocalDate date);
 }
