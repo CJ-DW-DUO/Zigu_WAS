@@ -332,6 +332,12 @@ public class TradeService {
 
         // 3. 매물 조회
         Item item = getTradeItem(trade);
+        // 수락은 같은 아이템의 다른 수락과 겹치지 않도록 아이템 행을 잠근다. 잠그기 전에 아이템을 한 번이라도 읽으면
+        // 그 값이 그대로 남아 앞선 수락이 바꾼 상태를 못 보므로, 아래에서 아이템을 읽기 전에 잠근다.
+        if (isApproved) {
+            item = itemRepository.findByIdForUpdate(item.getId())
+                    .orElseThrow(() -> new CustomException(ErrorCode.DELETED_ITEM));
+        }
 
         // 4. 응답 권한자 일치 확인
         // 공급글은 임대인이, 요청글은 요청글 작성자(임차인)가 제안에 응답한다.
@@ -350,21 +356,17 @@ public class TradeService {
         if(isApproved){
             // 대여 승인
 
-            // 시작일이 지난 신청은 자동으로 닫히기 전이라도 수락할 수 없다 (상태는 위에서 확인했으므로 날짜만 걸린다)
-            if (!TradeAction.ACCEPT.isAllowedState(trade, Kst.today())) {
-                throw new CustomException(ErrorCode.TRADE_REQUEST_EXPIRED);
-            }
-
-            // 7A - 1. 같은 아이템에 대한 동시 승인으로 겹치는 기간이 이중 승인되지 않도록
-            // row 락을 걸고 다시 조회한 뒤, 그 사이 겹치는 거래가 승인되지 않았는지 최종 검증
-            itemRepository.findByIdForUpdate(item.getId())
-                    .orElseThrow(() -> new CustomException(ErrorCode.ITEM_NOT_FOUND));
-
             // 요청글은 한 번 매칭되면 끝나므로, 이미 다른 제안이 수락(반납 완료 포함)된 요청글이면 수락 불가
             if (isDemand && item.getItemStatus() != ItemStatus.REGISTERED) {
                 throw new CustomException(ErrorCode.ITEM_ALREADY_RENTING);
             }
 
+            // 시작일이 지난 신청은 자동으로 닫히기 전이라도 수락할 수 없다 (상태·매칭 여부는 위에서 확인했으므로 날짜만 걸린다)
+            if (!TradeAction.ACCEPT.isAllowedState(trade, Kst.today())) {
+                throw new CustomException(ErrorCode.TRADE_REQUEST_EXPIRED);
+            }
+
+            // 7A - 1. 겹치는 기간이 이중 승인되지 않았는지 최종 검증.
             // 아이템 락을 얻은 뒤에 조회하므로 먼저 커밋된 다른 수락이 보인다
             if (!tradeRepository.findOverlappingTradesForUpdate(
                     item, TradeStatus.AGREED, trade.getTradeStdate(), trade.getTradeEndate()).isEmpty()) {

@@ -173,6 +173,29 @@ class TradeFlowPgTest {
     }
 
     @Test
+    void 요청글_제안_2건을_동시에_수락하면_하나만_성공한다() {
+        // 글을 borrower 의 요청글로 바꾼다. 두 제안은 기간이 안 겹쳐서 '이미 매칭된 요청글' 확인만이 두 번째를 막는다.
+        jdbc.update("UPDATE item SET post_type = 'DEMAND', user_id = ? WHERE item_id = ?", borrower.getId(), item.getId());
+        Long first = saveProposal(owner, start);
+        Long second = saveProposal(otherBorrower, start.plusDays(10));
+
+        List<ErrorCode> errors = race(() -> itemRepository.findByIdForUpdate(item.getId()),
+                () -> tradeService.offerResponse(new CustomUserDetails(borrower), first, true),
+                () -> tradeService.offerResponse(new CustomUserDetails(borrower), second, true));
+
+        assertEquals(1, errors.stream().filter(e -> e == null).count(), errors.toString());
+        assertTrue(errors.contains(ErrorCode.ITEM_ALREADY_RENTING), errors.toString());
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT count(*) FROM trade WHERE item_id = ? AND trade_status = 'ACCEPTED'", Integer.class, item.getId()));
+    }
+
+    private Long saveProposal(User renter, LocalDate from) {
+        return tradeRepository.save(Trade.builder().item(item).renter(renter).rentee(borrower).proposedByRenter(true)
+                .dayPerPrice(1000L).period(3L).tradeStatus(TradeStatus.REQUESTED)
+                .tradeStdate(from).tradeEndate(from.plusDays(2)).tradeReqdate(Kst.today()).build()).getId();
+    }
+
+    @Test
     void 새_문자열_칸에는_CHECK_제약이_없다() {
         List<String> checks = jdbc.queryForList(
                 "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'trade'::regclass AND contype = 'c'",

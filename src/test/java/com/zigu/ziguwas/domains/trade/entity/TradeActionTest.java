@@ -1,5 +1,8 @@
 package com.zigu.ziguwas.domains.trade.entity;
 
+import com.zigu.ziguwas.domains.item.entity.Item;
+import com.zigu.ziguwas.domains.item.entity.ItemStatus;
+import com.zigu.ziguwas.domains.item.entity.PostType;
 import com.zigu.ziguwas.domains.user.entity.User;
 import org.junit.jupiter.api.Test;
 
@@ -76,6 +79,15 @@ class TradeActionTest {
 
         assertEquals(List.of(CONFIRM_RETURN, DISPUTE_RETURN), availableTo(trade, 1L, TODAY));
         assertEquals(List.of(), availableTo(trade, 2L, TODAY));
+    }
+
+    @Test
+    void 이미_매칭된_요청글의_다른_제안에는_수락이_없다() {
+        Item matched = Item.builder().postType(PostType.DEMAND).itemStatus(ItemStatus.RENTING).build();
+        Trade proposal = Trade.builder().item(matched).renter(renter).rentee(rentee).proposedByRenter(true)
+                .tradeStatus(REQUESTED).tradeStdate(TODAY).tradeEndate(TODAY).build();
+
+        assertEquals(List.of(REJECT), availableTo(proposal, 2L, TODAY));
     }
 
     @Test
