@@ -1,10 +1,13 @@
 package com.zigu.ziguwas.domains.chat.listener;
 
+import com.zigu.ziguwas.S3.S3Service;
+import com.zigu.ziguwas.domains.chat.dto.response.ChatRoomItemAndTradeInfoResDto;
 import com.zigu.ziguwas.domains.chat.entity.ChatParticipant;
 import com.zigu.ziguwas.domains.chat.entity.ChatRoom;
 import com.zigu.ziguwas.domains.chat.repository.ChatMessageRepository;
 import com.zigu.ziguwas.domains.chat.repository.ChatParticipantRepository;
 import com.zigu.ziguwas.domains.chat.repository.ChatRoomRepository;
+import com.zigu.ziguwas.domains.chat.service.ChatService;
 import com.zigu.ziguwas.domains.item.entity.Item;
 import com.zigu.ziguwas.domains.item.entity.ItemCategory;
 import com.zigu.ziguwas.domains.item.entity.PostType;
@@ -12,9 +15,12 @@ import com.zigu.ziguwas.domains.trade.entity.Trade;
 import com.zigu.ziguwas.domains.trade.entity.TradeStatus;
 import com.zigu.ziguwas.domains.trade.event.TradeChangedEvent;
 import com.zigu.ziguwas.domains.trade.repository.TradeRepository;
+import com.zigu.ziguwas.domains.trade.service.ItemBlockService;
+import com.zigu.ziguwas.domains.trade.service.TradeService;
 import com.zigu.ziguwas.domains.university.entity.University;
 import com.zigu.ziguwas.domains.user.entity.NotificationSetting;
 import com.zigu.ziguwas.domains.user.entity.User;
+import com.zigu.ziguwas.security.CustomUserDetails;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -36,6 +42,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -53,7 +60,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @EnabledIfEnvironmentVariable(named = "ZIGU_VERIFY_STEP", matches = "tradeflow")
-@Import(TradeChatMessageListener.class)
+@Import({TradeChatMessageListener.class, TradeService.class, ItemBlockService.class, ChatService.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class TradeChatMessagePgTest {
 
@@ -64,12 +71,16 @@ class TradeChatMessagePgTest {
     @Autowired ChatRoomRepository rooms;
     @Autowired ChatParticipantRepository participants;
     @Autowired ChatMessageRepository messages;
+    @Autowired TradeService tradeService;
+    @Autowired ChatService chatService;
     @MockitoBean SimpMessageSendingOperations messagingTemplate;
+    @MockitoBean S3Service s3Service;
 
     private TransactionTemplate tx;
     private Long tradeId;
     private String roomId;
     private Long univId;
+    private User owner;
 
     @BeforeEach
     void setUp() {
@@ -81,6 +92,7 @@ class TradeChatMessagePgTest {
             univId = univ.getUnivId();
             User renter = user(univ, "renter" + unique);
             User rentee = user(univ, "rentee" + unique);
+            owner = renter;
             Item item = Item.builder().user(renter).title("우산").category(ItemCategory.ELECTRONICS)
                     .description("시험").dayPerPrice(1000L).postType(PostType.SUPPLY).build();
             em.persist(item);
@@ -138,6 +150,23 @@ class TradeChatMessagePgTest {
         assertNull(messages.findFirstByChatRoomIdAndTimestampAfterOrderByTimestampDesc(roomId, LocalDateTime.of(1970, 1, 1, 0, 0))
                 .orElseThrow().getSenderId());
         verify(messagingTemplate).convertAndSend(eq("/sub/chat/room/" + roomId), any(Object.class));
+    }
+
+    // 이벤트를 직접 발행하지 않고, 수락 API 가 부르는 서비스 메서드를 한 번 호출한다.
+    @Test
+    void 수락_서비스를_한번_부르면_TRADE_ACCEPTED_1행() {
+        CustomUserDetails details = new CustomUserDetails(owner);
+        assertEquals(List.of("ACCEPT", "REJECT"), chatService.getChatroomItemAndTradeInfo(details, roomId).getMyActions());
+
+        tradeService.offerResponse(details, tradeId, true);
+
+        assertEquals(1, messages.countByChatRoomId(roomId));
+        assertEquals(1L, count("select count(*) from chat_message where chat_room_id = :room"
+                + " and message_type = 'TRADE_ACCEPTED' and sender_id is null"));
+        verify(messagingTemplate).convertAndSend(eq("/sub/chat/room/" + roomId), any(Object.class));
+        ChatRoomItemAndTradeInfoResDto card = chatService.getChatroomItemAndTradeInfo(details, roomId);
+        assertEquals("ACCEPTED", card.getTradeStatus());
+        assertEquals(List.of("SET_APPOINTMENT", "HAND_OVER", "CANCEL"), card.getMyActions());
     }
 
     // 메시지를 INSERT 까지 한 뒤 커밋이 실패해도 메시지는 남지 않고 전송도 없다.

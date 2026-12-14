@@ -42,6 +42,7 @@ import org.springframework.data.domain.Slice;
 import org.springframework.data.domain.Sort;
 import org.springframework.messaging.simp.SimpMessageSendingOperations;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -641,6 +642,8 @@ public class ChatService {
      * @param chatRoomId 채팅방 ID
      * @return 채팅방 아이템 및 거래 정보 DTO
      */
+    // 버튼 판정(TradeAction)이 거래의 매물을 지연 로딩으로 읽으므로 트랜잭션 안에서 조회한다.
+    @Transactional(readOnly = true)
     public ChatRoomItemAndTradeInfoResDto getChatroomItemAndTradeInfo(CustomUserDetails customUserDetails, String chatRoomId) {
 
         // 1. 사용자 조회
