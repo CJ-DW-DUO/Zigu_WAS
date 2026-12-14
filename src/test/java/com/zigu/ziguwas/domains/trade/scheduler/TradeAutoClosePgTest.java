@@ -2,6 +2,7 @@ package com.zigu.ziguwas.domains.trade.scheduler;
 
 import com.zigu.ziguwas.domains.item.entity.Item;
 import com.zigu.ziguwas.domains.item.entity.ItemCategory;
+import com.zigu.ziguwas.domains.notification.entity.NotificationType;
 import com.zigu.ziguwas.domains.notification.event.NotificationCreatedEvent;
 import com.zigu.ziguwas.domains.trade.entity.Trade;
 import com.zigu.ziguwas.domains.trade.entity.TradeStatus;
@@ -11,6 +12,9 @@ import com.zigu.ziguwas.domains.trade.service.TradeService;
 import com.zigu.ziguwas.domains.university.entity.University;
 import com.zigu.ziguwas.domains.user.entity.NotificationSetting;
 import com.zigu.ziguwas.domains.user.entity.User;
+import com.zigu.ziguwas.exception.CustomException;
+import com.zigu.ziguwas.exception.ErrorCode;
+import com.zigu.ziguwas.security.CustomUserDetails;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -37,6 +41,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -115,10 +120,6 @@ class TradeAutoClosePgTest {
         return trades.findById(id).orElseThrow();
     }
 
-    private long notificationCount() {
-        return events.stream(NotificationCreatedEvent.class).count();
-    }
-
     @Test
     void 후보_조회는_날짜와_시각_경계를_지킨다() {
         Long requested = save(TradeStatus.REQUESTED, DAY, DAY.plusDays(1), null);
@@ -147,14 +148,15 @@ class TradeAutoClosePgTest {
         assertEquals(nearest, found);
     }
 
-    // PR① 2단계 전이라 '아직 못 받았어요' 서비스 메서드가 없어, 같은 방식(행 잠금 → 확인 → disputeReturn)으로 흉내 낸다
-    private boolean dispute(Long tradeId) {
-        Trade trade = trades.findByIdForUpdate(tradeId).orElseThrow();
-        if (trade.getTradeStatus() != TradeStatus.IN_PROGRESS || trade.getReturnReportedAt() == null) {
-            return false;
-        }
-        trade.disputeReturn();
-        return true;
+    // 빌려주는 사람의 '아직 못 받았어요' 버튼
+    private void dispute(Long tradeId) {
+        tradeService.disputeReturn(new CustomUserDetails(renter), tradeId);
+    }
+
+    // 버튼도 알림을 보내므로 자동 완료 알림만 센다
+    private long returnCompleteCount() {
+        return events.stream(NotificationCreatedEvent.class)
+                .filter(e -> e.type() == NotificationType.RETURN_COMPLETE).count();
     }
 
     @Test
@@ -164,7 +166,7 @@ class TradeAutoClosePgTest {
         AtomicBoolean disputeDone = new AtomicBoolean();
 
         CompletableFuture<Void> button = CompletableFuture.runAsync(() -> tx.executeWithoutResult(status -> {
-            assertTrue(dispute(id));
+            dispute(id);
             locked.countDown();
             sleep();
             disputeDone.set(true);
@@ -176,7 +178,7 @@ class TradeAutoClosePgTest {
         button.get(5, TimeUnit.SECONDS);
         assertEquals(TradeStatus.IN_PROGRESS, load(id).getTradeStatus());
         assertNull(load(id).getReturnReportedAt());
-        assertEquals(0, notificationCount());
+        assertEquals(0, returnCompleteCount());
     }
 
     @Test
@@ -190,10 +192,10 @@ class TradeAutoClosePgTest {
             sleep();
         }));
         assertTrue(locked.await(5, TimeUnit.SECONDS));
-        Boolean disputed = tx.execute(status -> dispute(id));
+        CustomException rejected = assertThrows(CustomException.class, () -> dispute(id));
 
         auto.get(5, TimeUnit.SECONDS);
-        assertEquals(Boolean.FALSE, disputed);
+        assertEquals(ErrorCode.TRADE_STATUS_NOT_ALLOWED, rejected.getErrorCode());
         assertEquals(TradeStatus.RETURNED, load(id).getTradeStatus());
         assertNotNull(load(id).getReturnReportedAt());
     }
@@ -206,7 +208,7 @@ class TradeAutoClosePgTest {
         scheduler.completeReportedReturns(NOW);
 
         assertEquals(TradeStatus.RETURNED, load(id).getTradeStatus());
-        assertEquals(2, notificationCount()); // 양쪽 1건씩
+        assertEquals(2, returnCompleteCount()); // 양쪽 1건씩
     }
 
     @Test
