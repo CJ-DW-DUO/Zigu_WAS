@@ -154,7 +154,7 @@ public class ChatService {
      * @param otherUserId 채팅방 상대방ID
      */
     private boolean hasActiveTrade(Long itemId, Long userId, Long otherUserId) {
-        List<TradeStatus> activeStatuses = List.of(TradeStatus.REQUESTED, TradeStatus.IN_PROGRESS);
+        List<TradeStatus> activeStatuses = TradeStatus.ACTIVE;
         return tradeRepository.existsByItemIdAndRenterIdAndRenteeIdAndTradeStatusIn(itemId, userId, otherUserId, activeStatuses)
                 || tradeRepository.existsByItemIdAndRenterIdAndRenteeIdAndTradeStatusIn(itemId, otherUserId, userId, activeStatuses);
     }

@@ -260,9 +260,9 @@ public class ItemService {
             throw new CustomException(ErrorCode.UNAUTHORIZED_ACCESS);
         }
 
-        // 대기 중(REQUESTED) 또는 대여 중(IN_PROGRESS)인 거래가 있으면 삭제 불가
+        // 끝나지 않은 거래(신청됨~대여 중)가 있으면 삭제 불가
         boolean hasActiveTrade = tradeRepository.existsByItemAndTradeStatusIn(
-                item, List.of(TradeStatus.REQUESTED, TradeStatus.IN_PROGRESS)
+                item, TradeStatus.ACTIVE
         );
         if (hasActiveTrade) {
             throw new CustomException(ErrorCode.ACTIVE_TRADE_EXISTS);

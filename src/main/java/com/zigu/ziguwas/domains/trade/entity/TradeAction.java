@@ -1,5 +1,9 @@
 package com.zigu.ziguwas.domains.trade.entity;
 
+import com.zigu.ziguwas.domains.item.entity.Item;
+import com.zigu.ziguwas.domains.item.entity.ItemStatus;
+import com.zigu.ziguwas.domains.item.entity.PostType;
+
 import java.time.LocalDate;
 import java.util.Arrays;
 import java.util.List;
@@ -36,7 +40,8 @@ public enum TradeAction {
         TradeStatus status = trade.getTradeStatus();
         return switch (this) {
             // 시작일이 지난 신청은 자동으로 닫히기 전이라도 수락할 수 없다
-            case ACCEPT -> status == TradeStatus.REQUESTED && !trade.getTradeStdate().isBefore(todayKst);
+            case ACCEPT -> status == TradeStatus.REQUESTED && !trade.getTradeStdate().isBefore(todayKst)
+                    && !isMatchedDemand(trade.getItem());
             case REJECT, WITHDRAW -> status == TradeStatus.REQUESTED;
             case SET_APPOINTMENT, CANCEL -> TradeStatus.BEFORE_HANDOVER.contains(status);
             case HAND_OVER -> TradeStatus.BEFORE_HANDOVER.contains(status) && !trade.getTradeEndate().isBefore(todayKst);
@@ -44,6 +49,11 @@ public enum TradeAction {
             case CONFIRM_RETURN -> status == TradeStatus.IN_PROGRESS;
             case DISPUTE_RETURN -> status == TradeStatus.IN_PROGRESS && trade.getReturnReportedAt() != null;
         };
+    }
+
+    // 요청글은 한 번 매칭되면 끝이라, 남은 다른 제안은 수락할 수 없다
+    private static boolean isMatchedDemand(Item item) {
+        return item != null && item.getPostType() == PostType.DEMAND && item.getItemStatus() != ItemStatus.REGISTERED;
     }
 
     /** 조회하는 사람이 지금 누를 수 있는 버튼 목록. 거래 당사자가 아니면 빈 목록. */
