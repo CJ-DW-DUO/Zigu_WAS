@@ -67,7 +67,7 @@ public enum ErrorCode {
     TRADE_ROLE_NOT_ALLOWED(403, "이 거래에서 할 수 없는 동작입니다."),
     TRADE_STATUS_NOT_ALLOWED(400, "지금 거래 상태에서는 할 수 없는 동작입니다."),
     TRADE_REQUEST_EXPIRED(400, "시작일이 지난 신청은 수락할 수 없습니다."),
-    INVALID_APPOINTMENT(400, "약속 시각이 올바르지 않습니다. 지금 이후, 반납일 안의 시각을 선택해 주세요."),
+    INVALID_APPOINTMENT(400, "약속 정보가 올바르지 않습니다. 시각은 지금 이후부터 반납일까지, 장소는 100자 이내로 입력해 주세요."),
     INVALID_CANCEL_REASON(400, "취소 사유가 올바르지 않습니다."),
 
     // 등록자 대여 불가 차단 관련

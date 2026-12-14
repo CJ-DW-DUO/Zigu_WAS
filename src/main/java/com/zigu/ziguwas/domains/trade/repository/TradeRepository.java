@@ -69,6 +69,9 @@ public interface TradeRepository extends JpaRepository<Trade, Long> {
     /**
      * 주어진 기간과 겹치는(구간 교집합이 존재하는) 주어진 상태들의 거래가 있는지 확인합니다.
      * 겹침 조건: 기존거래.시작일 <= 요청.종료일 AND 기존거래.종료일 >= 요청.시작일
+     *
+     * 신청·수락의 이중 예약 검사는 아이템 행 잠금(findByIdForUpdate) 뒤에 부른다. PostgreSQL 기본값인 READ COMMITTED 는
+     * 문장마다 그때까지 커밋된 데이터를 보므로, 거래 행을 따로 잠그지 않아도 먼저 끝난 신청·수락이 보인다.
      */
     @Query("SELECT CASE WHEN COUNT(t) > 0 THEN true ELSE false END FROM Trade t " +
             "WHERE t.item = :item AND t.tradeStatus IN :statuses " +
@@ -88,25 +91,6 @@ public interface TradeRepository extends JpaRepository<Trade, Long> {
             "WHERE t.item = :item AND t.tradeStatus IN :statuses " +
             "AND t.tradeStdate <= :endDate AND t.tradeEndate >= :startDate")
     List<Trade> findOverlappingTrades(
-            @Param("item") Item item,
-            @Param("statuses") List<TradeStatus> statuses,
-            @Param("startDate") LocalDate startDate,
-            @Param("endDate") LocalDate endDate
-    );
-
-    /**
-     * 주어진 기간과 겹치는 주어진 상태들의 거래를 잠금 읽기(FOR UPDATE)로 조회합니다. (수락 시 이중 수락 검사용)
-     *
-     * 동시 수락·신청의 순서는 먼저 잡는 아이템 행 잠금(findByIdForUpdate)이 정한다. PostgreSQL 기본값인
-     * READ COMMITTED 는 문장마다 그때까지 커밋된 데이터를 보므로, 아이템 락을 얻은 뒤에 조회하면 앞선 처리가 보인다.
-     *
-     * 잠금 범위: PostgreSQL 은 조건에 맞는 거래 행만 잠그고 갭 잠금이 없어 같은 아이템의 새 신청(INSERT)은 막지 않는다.
-     */
-    @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("SELECT t FROM Trade t " +
-            "WHERE t.item = :item AND t.tradeStatus IN :statuses " +
-            "AND t.tradeStdate <= :endDate AND t.tradeEndate >= :startDate")
-    List<Trade> findOverlappingTradesForUpdate(
             @Param("item") Item item,
             @Param("statuses") List<TradeStatus> statuses,
             @Param("startDate") LocalDate startDate,

@@ -97,6 +97,6 @@ class TradeActionTest {
 
         Trade lastDay = trade(ACCEPTED, false, TODAY.minusDays(2), TODAY);
         assertEquals(List.of(SET_APPOINTMENT, HAND_OVER, CANCEL), availableTo(lastDay, 1L, TODAY));
-        assertEquals(List.of(SET_APPOINTMENT, CANCEL), availableTo(lastDay, 1L, TODAY.plusDays(1)));
+        assertEquals(List.of(CANCEL), availableTo(lastDay, 1L, TODAY.plusDays(1)));
     }
 }

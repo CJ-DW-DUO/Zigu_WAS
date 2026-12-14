@@ -36,6 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -145,7 +146,7 @@ class TradeFlowActionTest {
         assertEquals("학생회관", trade.getAppointmentPlace());
         assertEquals(ItemStatus.REGISTERED, item.getItemStatus());
         assertPublished(rentee, NotificationType.RENTAL_ACCEPT, TradeChangedEvent.Type.ACCEPTED);
-        verify(tradeRepository).findOverlappingTradesForUpdate(item, TradeStatus.AGREED, today.plusDays(1), today.plusDays(3));
+        verify(tradeRepository).existsOverlappingTrade(item, TradeStatus.AGREED, today.plusDays(1), today.plusDays(3));
     }
 
     @Test
@@ -175,6 +176,77 @@ class TradeFlowActionTest {
 
         assertEquals(TradeStatus.REJECTED, trade.getTradeStatus());
         assertPublished(rentee, NotificationType.RENTAL_REJECT, TradeChangedEvent.Type.REJECTED);
+    }
+
+    @Test
+    void 당사자가_아니면_수락_거절_반납확인은_거래를_숨긴다() {
+        for (Runnable action : List.<Runnable>of(
+                () -> service.offerResponse(strangerDetails, 100L, true),
+                () -> service.offerResponse(strangerDetails, 100L, false),
+                () -> service.returnTradeCheck(strangerDetails, 100L))) {
+            assertEquals(ErrorCode.TRADE_NOT_FOUND, errorOf(action));
+        }
+        // 당사자지만 역할이 반대면 기존 코드 그대로
+        assertEquals(ErrorCode.RENTER_NOT_MATCHED, errorOf(() -> service.offerResponse(renteeDetails, 100L, true)));
+        given(PostType.DEMAND, TradeStatus.REQUESTED);
+        assertEquals(ErrorCode.REQUESTER_NOT_MATCHED, errorOf(() -> service.offerResponse(renterDetails, 100L, true)));
+
+        // 권한이 없으면 아이템 행은 잠그지 않는다
+        verify(itemRepository, never()).findByIdForUpdate(10L);
+    }
+
+    @Test
+    void 이미_끝난_거래의_수락은_아이템을_잠그지_않는다() {
+        given(PostType.SUPPLY, TradeStatus.REJECTED);
+
+        assertEquals(ErrorCode.TRADE_STATUS_NOT_REQUESTED, errorOf(() -> service.offerResponse(renterDetails, 100L, true)));
+        verify(itemRepository, never()).findByIdForUpdate(10L);
+    }
+
+    // --- 스케줄러용 메서드 경계
+
+    @Test
+    void 무응답_신청은_시작일_다음_날부터_닫는다() {
+        LocalDate start = trade.getTradeStdate();
+
+        assertTrue(service.closeUnansweredRequest(100L, start).isEmpty());
+        assertEquals(TradeStatus.REQUESTED, trade.getTradeStatus());
+
+        assertTrue(service.closeUnansweredRequest(100L, start.plusDays(1)).isPresent());
+        assertEquals(TradeStatus.REJECTED, trade.getTradeStatus());
+        assertTrue(service.closeUnansweredRequest(100L, start.plusDays(1)).isEmpty());
+        assertEquals(1, published(TradeChangedEvent.class).size());
+    }
+
+    @Test
+    void 전달_전_거래는_반납일_다음_날부터_미진행() {
+        given(PostType.DEMAND, TradeStatus.SCHEDULED);
+        LocalDate end = trade.getTradeEndate();
+
+        assertTrue(service.closeNotProceeded(100L, end).isEmpty());
+        assertEquals(TradeStatus.SCHEDULED, trade.getTradeStatus());
+
+        assertTrue(service.closeNotProceeded(100L, end.plusDays(1)).isPresent());
+        assertEquals(TradeStatus.NOT_PROCEEDED, trade.getTradeStatus());
+        assertEquals(ItemStatus.REGISTERED, item.getItemStatus());
+        assertTrue(service.closeNotProceeded(100L, end.plusDays(1)).isEmpty());
+        assertEquals(1, published(TradeChangedEvent.class).size());
+    }
+
+    @Test
+    void 반납_신고는_기준_시각까지_된_것만_자동_완료() {
+        given(PostType.SUPPLY, TradeStatus.IN_PROGRESS);
+        assertTrue(service.completeReportedReturn(100L, LocalDateTime.now()).isEmpty()); // 신고 없음
+
+        trade.reportReturn();
+        LocalDateTime reportedAt = trade.getReturnReportedAt();
+        assertTrue(service.completeReportedReturn(100L, reportedAt.minusNanos(1)).isEmpty());
+        assertEquals(TradeStatus.IN_PROGRESS, trade.getTradeStatus());
+
+        assertTrue(service.completeReportedReturn(100L, reportedAt).isPresent());
+        assertEquals(TradeStatus.RETURNED, trade.getTradeStatus());
+        assertTrue(service.completeReportedReturn(100L, reportedAt).isEmpty());
+        assertEquals(1, published(TradeChangedEvent.class).size());
     }
 
     // --- 철회
