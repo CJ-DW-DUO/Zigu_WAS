@@ -72,7 +72,7 @@ public class MyPageTradeService {
                 .orElseThrow(() -> new CustomException(ErrorCode.USER_NOT_FOUND));
 
         List<TradeStatus> statuses = (tradeStatus == null)
-                ? List.of(TradeStatus.IN_PROGRESS,TradeStatus.REQUESTED,TradeStatus.REJECTED)
+                ? List.of(TradeStatus.ACCEPTED, TradeStatus.SCHEDULED, TradeStatus.IN_PROGRESS,TradeStatus.REQUESTED,TradeStatus.REJECTED)
                 : List.of(tradeStatus);
 
         Page<Trade> trades = myPageTradeRepository.findSentRequests(user, statuses, pageable);
@@ -94,7 +94,7 @@ public class MyPageTradeService {
                 .orElseThrow(() -> new CustomException(ErrorCode.USER_NOT_FOUND));
 
         List<TradeStatus> statuses = (tradeStatus == null)
-                ? List.of(TradeStatus.IN_PROGRESS, TradeStatus.REQUESTED, TradeStatus.REJECTED)
+                ? List.of(TradeStatus.ACCEPTED, TradeStatus.SCHEDULED, TradeStatus.IN_PROGRESS, TradeStatus.REQUESTED, TradeStatus.REJECTED)
                 : List.of(tradeStatus);
 
         Page<Trade> trades = myPageTradeRepository.findReceivedRequests(user, statuses, pageable);

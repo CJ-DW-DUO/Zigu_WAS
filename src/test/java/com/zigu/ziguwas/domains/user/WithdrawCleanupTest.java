@@ -79,7 +79,7 @@ class WithdrawCleanupTest {
     @BeforeEach
     void setUp() {
         when(userRepository.findById(1L)).thenReturn(Optional.of(user));
-        when(tradeRepository.findAllByUserIdInvolvedAndStatus(1L, TradeStatus.IN_PROGRESS)).thenReturn(List.of());
+        when(tradeRepository.findAllByUserIdInvolvedAndStatusIn(1L, TradeStatus.AGREED)).thenReturn(List.of());
         when(jwtUtil.getExpiration(anyString())).thenReturn(1000L);
     }
 
@@ -87,7 +87,7 @@ class WithdrawCleanupTest {
     @Test
     void 거래가_걸린_물건은_남기고_나머지_물건_검색기록_차단을_정리한다() {
         Item free = item(10L, "http://s3/free.png");
-        when(itemListRepository.findAllWithoutActiveTradeByUserId(eq(1L), eq(List.of(TradeStatus.REQUESTED, TradeStatus.IN_PROGRESS))))
+        when(itemListRepository.findAllWithoutActiveTradeByUserId(eq(1L), eq(TradeStatus.ACTIVE)))
                 .thenReturn(List.of(free));
         when(itemListRepository.countByUserId(1L)).thenReturn(2L);
 
@@ -120,10 +120,10 @@ class WithdrawCleanupTest {
         verify(eventPublisher, never()).publishEvent(any(Object.class));
     }
 
-    // 진행 중(IN_PROGRESS) 거래가 있으면 기존처럼 탈퇴 자체가 막히고 아무것도 정리하지 않는다.
+    // 수락 이후(수락됨·약속 확정·대여 중) 거래가 있으면 탈퇴 자체가 막히고 아무것도 정리하지 않는다.
     @Test
     void 진행중_거래가_있으면_탈퇴가_막히고_정리도_하지_않는다() {
-        when(tradeRepository.findAllByUserIdInvolvedAndStatus(1L, TradeStatus.IN_PROGRESS)).thenReturn(List.of(new Trade()));
+        when(tradeRepository.findAllByUserIdInvolvedAndStatusIn(1L, TradeStatus.AGREED)).thenReturn(List.of(new Trade()));
 
         CustomException e = assertThrows(CustomException.class, () -> authService.withdraw(1L, "token", "사유"));
 
