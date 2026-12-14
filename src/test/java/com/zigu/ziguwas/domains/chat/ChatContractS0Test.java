@@ -239,6 +239,17 @@ class ChatContractS0Test {
         assertEquals(late.getHandedOverAt(), overdue.getHandedOverAt());
         assertEquals(List.of("REPORT_RETURN"), overdue.getMyActions());
 
+        // 반납했어요를 누르면 반납일이 지났어도 연체가 아니다.
+        Trade reported = supplyTrade(TradeStatus.IN_PROGRESS)
+                .tradeStdate(LocalDate.now().minusDays(5)).tradeEndate(LocalDate.now().minusDays(2))
+                .handedOverAt(LocalDateTime.now().minusDays(5)).returnReportedAt(LocalDateTime.now()).build();
+        ChatRoomItemAndTradeInfoResDto waiting = tradeInfo(author, reported);
+        assertFalse(waiting.isOverdue());
+        assertEquals(reported.getReturnReportedAt(), waiting.getReturnReportedAt());
+
+        // 자동으로 끝난 거래는 누른 사람이 없다.
+        assertNull(tradeInfo(other, supplyTrade(TradeStatus.NOT_PROCEEDED).build()).getCanceledByMe());
+
         Trade canceled = supplyTrade(TradeStatus.CANCELED)
                 .canceledByUserId(other.getId()).cancelReason("OTHER").cancelReasonDetail("개인 사정").build();
         ChatRoomItemAndTradeInfoResDto mine = tradeInfo(other, canceled);

@@ -28,7 +28,9 @@ import org.mockito.quality.Strictness;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.messaging.MessageDeliveryException;
 import org.springframework.messaging.simp.SimpMessageSendingOperations;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 import org.springframework.transaction.support.AbstractPlatformTransactionManager;
@@ -40,11 +42,13 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -90,7 +94,8 @@ class TradeChatMessageListenerTest {
         listener.saveSystemMessage(new TradeChangedEvent(100L, type, actorUserId));
         ArgumentCaptor<Object> published = ArgumentCaptor.forClass(Object.class);
         verify(eventPublisher, org.mockito.Mockito.atLeastOnce()).publishEvent(published.capture());
-        return (ChatSendInfoDto) published.getValue();
+        // 발행 타입은 리스너의 private record 라 리플렉션으로 내용을 꺼낸다.
+        return ReflectionTestUtils.invokeMethod(published.getValue(), "payload");
     }
 
     private void assertMessage(Type type, Long actorUserId, String messageType, String text) {
@@ -118,9 +123,9 @@ class TradeChatMessageListenerTest {
         assertMessage(Type.RETURNED, 10L, "TRADE_RETURNED", "반납이 확인됐어요. 거래가 끝났어요.");
         assertMessage(Type.RETURNED, null, "TRADE_RETURNED", "반납 신고 후 24시간이 지나 자동으로 반납 완료됐어요.");
 
-        // 채팅 알림(CHAT)은 만들지 않는다 — 발행한 것은 전송용 메시지 13건뿐
+        // 채팅 알림(CHAT)은 만들지 않는다 — 발행한 것은 전송용 내부 이벤트 13건뿐이고, 전송 DTO 를 그대로 발행하지 않는다.
         verify(eventPublisher, times(13)).publishEvent(any(Object.class));
-        verify(eventPublisher, times(13)).publishEvent(any(ChatSendInfoDto.class));
+        verify(eventPublisher, never()).publishEvent(any(ChatSendInfoDto.class));
     }
 
     // UTC 저녁은 한국 시간으로 다음 날이 된다. 장소가 없으면 시각만 적는다.
@@ -213,6 +218,19 @@ class TradeChatMessageListenerTest {
             verify(chatMessageRepository, times(1)).save(any(ChatMessage.class));
             verify(messagingTemplate, times(1)).convertAndSend(eq("/sub/chat/room/room1"), any(Object.class));
         }
+    }
+
+    @Test
+    void 전송이_실패해도_예외를_밖으로_던지지_않는다() {
+        doThrow(new MessageDeliveryException("브로커 오류"))
+                .when(messagingTemplate).convertAndSend(eq("/sub/chat/room/room1"), any(Object.class));
+        listener.saveSystemMessage(new TradeChangedEvent(100L, Type.ACCEPTED, 10L));
+        ArgumentCaptor<Object> published = ArgumentCaptor.forClass(Object.class);
+        verify(eventPublisher).publishEvent(published.capture());
+
+        assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(listener, "sendSystemMessage", published.getValue()));
+
+        verify(messagingTemplate).convertAndSend(eq("/sub/chat/room/room1"), any(Object.class));
     }
 
     @Configuration

@@ -19,16 +19,14 @@ public class ChatSendInfoDto {
     @Schema(description = "메시지 저장 시각", example = "2026-09-02T10:15:30")
     private String timestamp;
 
-    @Schema(description = "보내는 사람의 ID", example = "1")
-    @NotBlank
+    @Schema(description = "보내는 사람의 ID (시스템 메시지면 null)", example = "1", nullable = true)
     private Long senderId;
 
     @Schema(description = "채팅방 ID", example = "1")
     @NotBlank
     private String chatRoomId;
 
-    @Schema(description = "보내는 사람의 닉네임", example = "지구")
-    @NotBlank
+    @Schema(description = "보내는 사람의 닉네임 (시스템 메시지면 null)", example = "지구", nullable = true)
     private String senderNickname;
 
     @Schema(description = "채팅메시지", example = "지구야 안녕")

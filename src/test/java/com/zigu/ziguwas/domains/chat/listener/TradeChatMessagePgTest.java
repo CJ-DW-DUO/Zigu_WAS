@@ -1,6 +1,7 @@
 package com.zigu.ziguwas.domains.chat.listener;
 
 import com.zigu.ziguwas.S3.S3Service;
+import com.zigu.ziguwas.domains.chat.dto.ChatSendInfoDto;
 import com.zigu.ziguwas.domains.chat.dto.response.ChatRoomItemAndTradeInfoResDto;
 import com.zigu.ziguwas.domains.chat.entity.ChatParticipant;
 import com.zigu.ziguwas.domains.chat.entity.ChatRoom;
@@ -26,6 +27,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
@@ -45,6 +47,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
@@ -149,7 +152,7 @@ class TradeChatMessagePgTest {
                 + " and message_type = 'TRADE_ACCEPTED' and sender_id is null and trade_id is not null"));
         assertNull(messages.findFirstByChatRoomIdAndTimestampAfterOrderByTimestampDesc(roomId, LocalDateTime.of(1970, 1, 1, 0, 0))
                 .orElseThrow().getSenderId());
-        verify(messagingTemplate).convertAndSend(eq("/sub/chat/room/" + roomId), any(Object.class));
+        assertSentAcceptedMessage();
     }
 
     // 이벤트를 직접 발행하지 않고, 수락 API 가 부르는 서비스 메서드를 한 번 호출한다.
@@ -163,7 +166,7 @@ class TradeChatMessagePgTest {
         assertEquals(1, messages.countByChatRoomId(roomId));
         assertEquals(1L, count("select count(*) from chat_message where chat_room_id = :room"
                 + " and message_type = 'TRADE_ACCEPTED' and sender_id is null"));
-        verify(messagingTemplate).convertAndSend(eq("/sub/chat/room/" + roomId), any(Object.class));
+        assertSentAcceptedMessage();
         ChatRoomItemAndTradeInfoResDto card = chatService.getChatroomItemAndTradeInfo(details, roomId);
         assertEquals("ACCEPTED", card.getTradeStatus());
         assertEquals(List.of("SET_APPOINTMENT", "HAND_OVER", "CANCEL"), card.getMyActions());
@@ -188,6 +191,16 @@ class TradeChatMessagePgTest {
         assertEquals(0, messages.countByChatRoomId(roomId));
         assertEquals(TradeStatus.REQUESTED, trades.findById(tradeId).orElseThrow().getTradeStatus());
         verifyNoInteractions(messagingTemplate);
+    }
+
+    // 커밋 뒤에 실제로 전송한 내용
+    private void assertSentAcceptedMessage() {
+        ArgumentCaptor<ChatSendInfoDto> sent = ArgumentCaptor.forClass(ChatSendInfoDto.class);
+        verify(messagingTemplate).convertAndSend(eq("/sub/chat/room/" + roomId), sent.capture());
+        assertNotNull(sent.getValue().getMessageId());
+        assertNull(sent.getValue().getSenderId());
+        assertEquals("TRADE_ACCEPTED", sent.getValue().getMessageType());
+        assertEquals(tradeId, sent.getValue().getTradeId());
     }
 
     private long count(String sql) {

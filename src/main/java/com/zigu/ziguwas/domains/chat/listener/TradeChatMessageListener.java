@@ -18,6 +18,7 @@ import com.zigu.ziguwas.domains.user.repository.UserRepository;
 import com.zigu.ziguwas.exception.CustomException;
 import com.zigu.ziguwas.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.messaging.simp.SimpMessageSendingOperations;
 import org.springframework.stereotype.Component;
@@ -36,6 +37,7 @@ import java.util.Locale;
  * 실시간 전송은 커밋 뒤에 해서 롤백된 거래의 메시지가 화면에만 뜨지 않게 합니다.
  * 채팅 알림(CHAT)은 만들지 않습니다. 같은 사건의 거래 알림이 따로 나갑니다.
  */
+@Slf4j
 @Component
 @RequiredArgsConstructor
 public class TradeChatMessageListener {
@@ -92,24 +94,35 @@ public class TradeChatMessageListener {
                 .build());
 
         // 전송할 내용을 다시 이벤트로 넘겨, 커밋이 끝난 뒤에 보낸다.
-        eventPublisher.publishEvent(ChatSendInfoDto.builder()
+        eventPublisher.publishEvent(new SystemMessageSavedEvent(ChatSendInfoDto.builder()
                 .messageId(saved.getId())
                 .timestamp(saved.getTimestamp().toString())
                 .chatRoomId(saved.getChatRoomId())
                 .message(saved.getMessage())
                 .messageType(saved.getMessageType())
                 .tradeId(saved.getTradeId())
-                .build());
+                .build()));
     }
 
     /**
      * 커밋이 끝난 시스템 메시지를 채팅방 구독자에게 보냅니다.
+     * 메시지는 이미 저장돼 있어 방에 다시 들어오면 보이므로, 전송 실패는 기록만 합니다.
      *
-     * @param message {@link #saveSystemMessage}가 넘긴 메시지
+     * @param event {@link #saveSystemMessage}가 넘긴 메시지
      */
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
-    public void sendSystemMessage(ChatSendInfoDto message) {
-        messagingTemplate.convertAndSend("/sub/chat/room/" + message.getChatRoomId(), message);
+    public void sendSystemMessage(SystemMessageSavedEvent event) {
+        ChatSendInfoDto message = event.payload();
+        try {
+            messagingTemplate.convertAndSend("/sub/chat/room/" + message.getChatRoomId(), message);
+        } catch (Exception e) {
+            log.warn("거래 시스템 메시지 전송 실패 - chatRoomId: {}, messageId: {}",
+                    message.getChatRoomId(), message.getMessageId(), e);
+        }
+    }
+
+    // 전송용 DTO 를 그대로 발행하면 다른 코드의 이벤트와 섞일 수 있어, 이 리스너만 쓰는 타입으로 감싼다.
+    private record SystemMessageSavedEvent(ChatSendInfoDto payload) {
     }
 
     // 나간 참여자도 약속 카드를 놓치지 않도록 다시 참여시킨다. 모두 나가 폐쇄된 방은 삭제 대상에서 뺀다.
