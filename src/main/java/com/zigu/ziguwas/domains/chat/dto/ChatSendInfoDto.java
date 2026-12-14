@@ -41,6 +41,12 @@ public class ChatSendInfoDto {
     @Schema(description = "보낸 사람이 요청에 담은 클라이언트 메시지 식별자 (없으면 null)", example = "pending:1732413000000-ab12")
     private String clientMessageId;
 
+    @Schema(description = "시스템 메시지 종류 (일반 메시지면 null). 시스템 메시지는 senderId·senderNickname 이 null", example = "TRADE_ACCEPTED")
+    private String messageType;
+
+    @Schema(description = "시스템 메시지가 가리키는 거래 ID (일반 메시지면 null)", example = "1")
+    private Long tradeId;
+
     public boolean hasImage() {
         return imageUrl != null && !imageUrl.isEmpty();
     }

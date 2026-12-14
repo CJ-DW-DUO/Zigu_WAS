@@ -28,4 +28,10 @@ public class ChatMessageDetailResDto {
     // 이미지 URL
     private String imageUrl;
 
+    // 시스템 메시지 종류 (일반 메시지면 null). 시스템 메시지는 senderId·senderName 이 null
+    private String messageType;
+
+    // 시스템 메시지가 가리키는 거래 ID (일반 메시지면 null)
+    private Long tradeId;
+
 }

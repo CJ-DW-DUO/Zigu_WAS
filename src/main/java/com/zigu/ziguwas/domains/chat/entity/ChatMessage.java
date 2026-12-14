@@ -37,7 +37,7 @@ public class ChatMessage {
     @Column(nullable = false)
     private String chatRoomId;
 
-    @Column(nullable = false)
+    // 보낸 사람 ID. 거래 시스템 메시지는 보낸 사람이 없어 null
     private Long senderId;
 
     // 길이 제한이 없던 Mongo 와 같게 text (기본 varchar(255) 면 255자 넘는 메시지가 저장 실패)
@@ -54,5 +54,12 @@ public class ChatMessage {
     // 보낸 사람이 요청에 담은 중복 제거용 식별자(선택, resolveClientMessageId 로 100자 이하만). 없으면 null
     @Column(length = 100)
     private String clientMessageId;
+
+    // null 이면 사람이 보낸 일반 메시지, 시스템 메시지면 "TRADE_ACCEPTED" 같은 코드. enum 칸은 DB CHECK 제약이 생겨 문자열로 둔다
+    @Column(length = 30)
+    private String messageType;
+
+    // 시스템 메시지가 가리키는 거래 (값 참조, FK 없음)
+    private Long tradeId;
 
 }
