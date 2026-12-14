@@ -161,7 +161,7 @@ public interface TradeApi {
                     + "지금 이후이면서 한국 날짜로 반납일을 넘길 수 없습니다. 서버는 UTC 로 저장합니다.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "약속 저장 성공"),
-            @ApiResponse(responseCode = "400", description = "약속 값 또는 거래 상태 오류. 시간대 표기가 없는 등 형식이 틀리면 code 없이 '요청 형식이 올바르지 않습니다.'",
+            @ApiResponse(responseCode = "400", description = "약속 값(시간대 표기 없음 포함) 또는 거래 상태 오류",
                     content = @Content(mediaType = "application/json", examples = {
                             @ExampleObject(name = "약속 값 오류", value = "{\"status\": 400, \"message\": \"약속 시각이 올바르지 않습니다. 지금 이후, 반납일 안의 시각을 선택해 주세요.\", \"code\": \"INVALID_APPOINTMENT\"}"),
                             @ExampleObject(name = "거래 상태 오류", value = "{\"status\": 400, \"message\": \"지금 거래 상태에서는 할 수 없는 동작입니다.\", \"code\": \"TRADE_STATUS_NOT_ALLOWED\"}")

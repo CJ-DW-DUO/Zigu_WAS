@@ -247,6 +247,15 @@ class TradeFlowActionTest {
         verifyNoInteractions(eventPublisher);
     }
 
+    @Test
+    void 시간대_표기가_없는_시각은_비워져_약속_오류가_된다() throws Exception {
+        com.fasterxml.jackson.databind.ObjectMapper json = new com.fasterxml.jackson.databind.ObjectMapper();
+
+        assertNull(json.readValue("{\"appointmentAt\":\"2026-03-10T15:00:00\"}", TradeAppointmentReqDto.class).getAppointmentAt());
+        assertEquals(OffsetDateTime.of(2026, 3, 10, 15, 0, 0, 0, ZoneOffset.ofHours(9)),
+                json.readValue("{\"appointmentAt\":\"2026-03-10T15:00:00+09:00\"}", TradeAppointmentReqDto.class).getAppointmentAt());
+    }
+
     // --- 전달 완료
 
     @Test
