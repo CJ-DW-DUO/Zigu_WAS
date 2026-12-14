@@ -189,12 +189,21 @@ class TradeReturnReminderSchedulerTest {
     void 다음_예약자_알림이_실패해도_다음_거래의_반납_알림은_나간다() {
         Trade first = trade(1, TODAY.minusDays(1), 10, 20);
         supply(first);
-        Item item = first.getItem();
-        when(tradeRepository.findFirstByItemAndTradeStatusInAndTradeStdateAfterOrderByTradeStdateAsc(
-                item, List.of(TradeStatus.REQUESTED, TradeStatus.ACCEPTED, TradeStatus.SCHEDULED), TODAY.minusDays(1)))
-                .thenThrow(new EntityNotFoundException("지워진 거래"));
+        Trade next = trade(50, TODAY.plusDays(3), 10, 30);
+        when(next.getItem()).thenThrow(new EntityNotFoundException("LAZY 로딩 실패"));
+        nextReservationOf(first, next);
 
         assertEquals(4, run(first, trade(2, TODAY, 11, 21)).size());
+    }
+
+    @Test
+    void 반납_알림은_한_거래가_실패해도_나머지를_보낸다() {
+        Trade broken = trade(1, TODAY.minusDays(1), 10, 20);
+        when(broken.getItem()).thenThrow(new EntityNotFoundException("지워진 물건"));
+
+        List<NotificationCreatedEvent> events = run(broken, trade(2, TODAY, 11, 21));
+
+        assertEquals(List.of(11L, 21L), events.stream().map(NotificationCreatedEvent::receiverUserId).toList());
     }
 
     @Test

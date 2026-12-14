@@ -223,8 +223,10 @@ class TradeAutoClosePgTest {
         });
         save(TradeStatus.SCHEDULED, DAY, DAY.plusDays(1), null);
 
-        // 트랜잭션이 롤백 전용이 됐다면 커밋에서 예외가 난다 (알림은 커밋 뒤에 저장된다)
-        tx.executeWithoutResult(status -> reminder.remindEvening(DAY));
+        // 운영 메서드처럼 읽기 전용으로. 롤백 전용이 됐다면 커밋에서 예외가 난다 (알림은 커밋 뒤에 저장된다)
+        TransactionTemplate readOnly = new TransactionTemplate(tx.getTransactionManager());
+        readOnly.setReadOnly(true);
+        readOnly.executeWithoutResult(status -> reminder.remindEvening(DAY));
 
         assertEquals(List.of("삼각대"), events.stream(NotificationCreatedEvent.class)
                 .map(NotificationCreatedEvent::itemTitle).toList());

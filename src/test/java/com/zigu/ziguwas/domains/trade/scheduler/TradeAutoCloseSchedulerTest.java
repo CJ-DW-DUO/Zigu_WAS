@@ -37,7 +37,7 @@ import static org.mockito.Mockito.when;
 
 /**
  * 거래 자동 처리: 날짜·시각 경계, 두 번 실행해도 알림 1번, 한 건 실패 격리.
- * 상태 조건은 TradeService 에 있어 서비스는 진짜를 쓰고 저장소만 흉내 낸다. 후보 조회 조건은 TradeFlowPgTest 가 실DB 로 본다.
+ * 상태 조건은 TradeService 에 있어 서비스는 진짜를 쓰고 저장소만 흉내 낸다. 후보 조회 조건은 TradeAutoClosePgTest 가 실DB 로 본다.
  */
 class TradeAutoCloseSchedulerTest {
 

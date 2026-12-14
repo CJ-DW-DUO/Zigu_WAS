@@ -76,12 +76,17 @@ public class TradeReturnReminderScheduler {
             }
 
             boolean dueToday = endDate.isEqual(today);
-            notifyRenter(trade);
-            if (dueToday) {
-                notifyRenteeDueToday(trade);
+            boolean sent = runIsolated(trade, () -> {
+                notifyRenter(trade);
+                if (dueToday) {
+                    notifyRenteeDueToday(trade);
+                } else {
+                    notifyRenteeOverdue(trade);
+                }
+            });
+            if (sent && dueToday) {
                 dueTodayCount++;
-            } else {
-                notifyRenteeOverdue(trade);
+            } else if (sent) {
                 overdueCount++;
             }
 
@@ -107,11 +112,16 @@ public class TradeReturnReminderScheduler {
     }
 
     void remindEvening(LocalDate today) {
+        int handoverCount = 0;
+        int dueTomorrowCount = 0;
+
         // 1. 오늘이 시작일인데 아직 전달 완료가 없는 거래 → 빌려주는 사람에게 확인 요청
         List<Trade> handoverTrades = tradeRepository.findAllByTradeStatusInAndTradeStdate(TradeStatus.BEFORE_HANDOVER, today);
         for (Trade trade : handoverTrades) {
-            runIsolated(trade, () -> notify(trade, trade.getRenter(), NotificationType.TRADE_HANDOVER_CHECK, "물건 전달 확인",
-                    "오늘 " + trade.getItem().getTitle() + "을(를) 전달하셨나요? 전달했다면 '물건 전달 완료'를 눌러 주세요."));
+            if (runIsolated(trade, () -> notify(trade, trade.getRenter(), NotificationType.TRADE_HANDOVER_CHECK, "물건 전달 확인",
+                    "오늘 " + trade.getItem().getTitle() + "을(를) 전달하셨나요? 전달했다면 '물건 전달 완료'를 눌러 주세요."))) {
+                handoverCount++;
+            }
         }
 
         // 2. 내일이 반납일인 거래 → 빌린 사람과 다음 예약자
@@ -119,21 +129,28 @@ public class TradeReturnReminderScheduler {
             if (trade.getReturnReportedAt() != null) {
                 continue;
             }
-            runIsolated(trade, () -> {
+            if (runIsolated(trade, () -> {
                 notify(trade, trade.getRentee(), NotificationType.RETURN_OVERDUE_RENTEE, "내일이 반납일이에요",
                         "내일이 " + trade.getItem().getTitle() + " 반납일이에요.");
                 notifyNextReserver(trade, "앞선 대여 반납 안내",
                         status -> "앞서 빌린 분의 반납일이 내일이에요. 늦어지면 바로 알려 드릴게요.");
-            });
+            })) {
+                dueTomorrowCount++;
+            }
         }
+
+        log.info("저녁 알림 발송 완료 - 전달 확인 {}건, 반납 전날 {}건", handoverCount, dueTomorrowCount);
     }
 
-    // 한 거래의 알림이 실패해도(지워진 물건 등) 그날 나머지 거래는 보낸다
-    private void runIsolated(Trade trade, Runnable notification) {
+    // LAZY 로딩 실패(지워진 물건 등) 같은 비-저장소 예외를 거래별로 격리한다.
+    // DB·저장소 예외는 트랜잭션이 롤백 전용이 되어 여기서 잡아도 그날 알림이 트랜잭션째 실패한다
+    private boolean runIsolated(Trade trade, Runnable notification) {
         try {
             notification.run();
+            return true;
         } catch (Exception e) {
             log.error("거래 알림 실패 - tradeId={}", trade.getId(), e);
+            return false;
         }
     }
 
