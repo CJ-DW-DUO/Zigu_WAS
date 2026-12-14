@@ -18,6 +18,7 @@ import com.zigu.ziguwas.security.CustomUserDetails;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.springframework.context.ApplicationEventPublisher;
 
 import java.time.LocalDate;
@@ -27,6 +28,7 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -61,7 +63,9 @@ class TradeOfferValidationTest {
         when(item.getPostType()).thenReturn(PostType.SUPPLY);
         when(item.getUser()).thenReturn(renter);
         when(item.getDayPerPrice()).thenReturn(1500L);
+        when(item.getId()).thenReturn(10L);
         when(itemRepository.findById(10L)).thenReturn(Optional.of(item));
+        when(itemRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(item));
         when(tradeRepository.save(any(Trade.class))).thenReturn(Trade.builder().id(99L).build());
     }
 
@@ -99,6 +103,19 @@ class TradeOfferValidationTest {
                 .thenReturn(true);
         LocalDate today = Kst.today();
         assertEquals(ErrorCode.ACTIVE_TRADE_EXISTS, errorOf(today, today.plusDays(1)));
+    }
+
+    @Test
+    void 신청만_있어도_같은_기간은_잠겨서_거절() {
+        LocalDate today = Kst.today();
+        when(tradeRepository.existsOverlappingTrade(item, TradeStatus.ACTIVE, today, today.plusDays(1))).thenReturn(true);
+
+        assertEquals(ErrorCode.TRADE_PERIOD_CONFLICT, errorOf(today, today.plusDays(1)));
+        // 겹침 검사는 아이템 행 잠금 안에서 한다
+        InOrder order = inOrder(itemRepository, tradeRepository);
+        order.verify(itemRepository).findByIdForUpdate(10L);
+        order.verify(tradeRepository).existsOverlappingTrade(item, TradeStatus.ACTIVE, today, today.plusDays(1));
+        verify(tradeRepository, never()).save(any());
     }
 
     @Test
