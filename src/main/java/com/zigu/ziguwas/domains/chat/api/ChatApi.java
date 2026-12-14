@@ -25,7 +25,7 @@ import org.springframework.web.multipart.MultipartFile;
 @Tag(name = "Chat API", description = "채팅 관련 API 입니다.")
 public interface ChatApi {
 
-    @Operation(summary = "채팅방 목록 조회", description = "사용자가 참여 중인 채팅방의 미리보기 목록을 조회합니다. 나간 채팅방, 그리고 메시지가 한 건도 없고 진행 중인 대여 신청(요청됨·진행 중)도 없는 빈 채팅방은 목록에 포함되지 않습니다. 대여 신청만 있고 메시지가 없는 방은 목록에 포함되며, 이때 lastMessage 는 \"대화 내역이 없습니다.\", lastMessageTimestamp 는 null 입니다.")
+    @Operation(summary = "채팅방 목록 조회", description = "사용자가 참여 중인 채팅방의 미리보기 목록을 조회합니다. 나간 채팅방, 그리고 메시지가 한 건도 없고 끝나지 않은 거래(신청됨·수락됨·약속 확정·대여 중)도 없는 빈 채팅방은 목록에 포함되지 않습니다. 대여 신청만 있고 메시지가 없는 방은 목록에 포함되며, 이때 lastMessage 는 \"대화 내역이 없습니다.\", lastMessageTimestamp 는 null 입니다.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "조회 성공",
                     content = @Content(array = @ArraySchema(schema = @Schema(implementation = ChatRoomPreviewResDto.class)))
@@ -44,13 +44,26 @@ public interface ChatApi {
                                     {
                                       "content": [
                                         {
+                                          "messageId": "2",
+                                          "chatRoomId": "1",
+                                          "senderId": null,
+                                          "senderName": null,
+                                          "message": "거래가 수락됐어요. 약속 카드에서 시간을 정해 주세요.",
+                                          "timestamp": "2026-04-27T14:35:00",
+                                          "imageUrl": null,
+                                          "messageType": "TRADE_ACCEPTED",
+                                          "tradeId": 7
+                                        },
+                                        {
                                           "messageId": "1",
                                           "chatRoomId": "1",
                                           "senderId": 3,
                                           "senderName": "홍길동",
                                           "message": "안녕하세요",
                                           "timestamp": "2026-04-27T14:30:00",
-                                          "imageUrl": null
+                                          "imageUrl": null,
+                                          "messageType": null,
+                                          "tradeId": null
                                         }
                                       ],
                                       "last": true
@@ -80,7 +93,21 @@ public interface ChatApi {
                                       "imageUrl": "https://example.com/item.jpg",
                                       "postType": "SUPPLY",
                                       "userRole": "RENTEE",
-                                      "tradeStatus": "REQUESTED"
+                                      "tradeStatus": "SCHEDULED",
+                                      "tradeId": 7,
+                                      "tradeStartDate": "2026-05-04",
+                                      "tradeEndDate": "2026-05-05",
+                                      "appointmentAt": "2026-05-04T06:00:00",
+                                      "appointmentPlace": "학생회관 앞",
+                                      "handedOverAt": null,
+                                      "returnReportedAt": null,
+                                      "overdue": false,
+                                      "cancelReason": null,
+                                      "cancelReasonLabel": null,
+                                      "cancelReasonDetail": null,
+                                      "canceledByMe": null,
+                                      "isAuthor": false,
+                                      "myActions": ["CANCEL"]
                                     }
                                     """))
             ),

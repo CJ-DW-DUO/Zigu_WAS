@@ -1,6 +1,7 @@
 package com.zigu.ziguwas.domains.chat.service;
 
 import com.zigu.ziguwas.S3.S3Service;
+import com.zigu.ziguwas.config.Kst;
 import com.zigu.ziguwas.domains.block.repository.BlockRepository;
 import com.zigu.ziguwas.domains.chat.dto.ChatSendInfoDto;
 import com.zigu.ziguwas.domains.chat.dto.request.ChatMessageReqDto;
@@ -23,6 +24,8 @@ import com.zigu.ziguwas.domains.item.repository.ItemRepository;
 import com.zigu.ziguwas.domains.notification.entity.NotificationType;
 import com.zigu.ziguwas.domains.notification.event.NotificationCreatedEvent;
 import com.zigu.ziguwas.domains.trade.entity.Trade;
+import com.zigu.ziguwas.domains.trade.entity.TradeAction;
+import com.zigu.ziguwas.domains.trade.entity.TradeCancelReason;
 import com.zigu.ziguwas.domains.trade.entity.TradeStatus;
 import com.zigu.ziguwas.domains.trade.repository.TradeRepository;
 import com.zigu.ziguwas.domains.user.entity.User;
@@ -39,9 +42,11 @@ import org.springframework.data.domain.Slice;
 import org.springframework.data.domain.Sort;
 import org.springframework.messaging.simp.SimpMessageSendingOperations;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -141,7 +146,7 @@ public class ChatService {
     }
 
     /**
-     * 두 사용자 사이에 진행 중인 대여 신청(요청됨·진행 중)이 있는지 확인하는 서비스
+     * 두 사용자 사이에 끝나지 않은 거래(신청됨·수락됨·약속 확정·대여 중)가 있는지 확인하는 서비스
      *
      * 글 종류(공급글/요청글)에 따라 임대인·임차인 방향이 달라지므로 두 방향을 모두 확인한다.
      *
@@ -228,7 +233,7 @@ public class ChatService {
                     resolveVisibleFrom(chatParticipant)
             ).orElse(null);
 
-            // 3-3-1. 보이는 메시지가 없고 진행 중인 대여 신청(요청됨·진행 중)도 없는 방은 목록에서 제외한다.
+            // 3-3-1. 보이는 메시지가 없고 끝나지 않은 거래(신청됨·수락됨·약속 확정·대여 중)도 없는 방은 목록에서 제외한다.
             // 대여 신청만 하고 대화는 없는 방은 상대방(물건 주인)이 먼저 연락할 수 있도록 목록에 남긴다.
             // 방 자체는 그대로여서 roomId 로의 진입·재생성(기존 방 재사용)은 영향받지 않는다.
             if (lastMessage == null && !hasActiveTrade(room.getItemId(), user.getId(), otherUserId)) {
@@ -321,12 +326,15 @@ public class ChatService {
                             .senderId(cm.getSenderId())
                             .messageId(cm.getId())
                             // 보낸사람을 검색해서 그 사람의 닉네임을 붙이기
-                            .senderName(userRepository.findById(cm.getSenderId())
+                            // 시스템 메시지는 보낸 사람이 없으므로 조회하지 않는다.
+                            .senderName(cm.getSenderId() == null ? null : userRepository.findById(cm.getSenderId())
                                     .map(User::getNickname)
                                     .orElse("탈퇴한 사용자"))
                             .message(cm.getMessage())
                             .timestamp(cm.getTimestamp().toString())
                             .imageUrl(cm.getImageUrl())
+                            .messageType(cm.getMessageType())
+                            .tradeId(cm.getTradeId())
                     .build());
         }
 
@@ -634,6 +642,8 @@ public class ChatService {
      * @param chatRoomId 채팅방 ID
      * @return 채팅방 아이템 및 거래 정보 DTO
      */
+    // 버튼 판정(TradeAction)이 거래의 매물을 지연 로딩으로 읽으므로 트랜잭션 안에서 조회한다.
+    @Transactional(readOnly = true)
     public ChatRoomItemAndTradeInfoResDto getChatroomItemAndTradeInfo(CustomUserDetails customUserDetails, String chatRoomId) {
 
         // 1. 사용자 조회
@@ -683,7 +693,7 @@ public class ChatService {
         }
 
         // 7. 반환
-        return ChatRoomItemAndTradeInfoResDto.builder()
+        ChatRoomItemAndTradeInfoResDto.ChatRoomItemAndTradeInfoResDtoBuilder response = ChatRoomItemAndTradeInfoResDto.builder()
                 .chatroomId(chatRoomId)
                 .itemId(item.getId())
                 .itemTitle(item.getTitle())
@@ -692,7 +702,28 @@ public class ChatService {
                 .postType(item.getPostType().name())
                 .userRole(isRenter ? "RENTER" : "RENTEE")
                 .tradeStatus((trade != null) ? trade.getTradeStatus().toString() : "NO_TRADE")
-                .build();
+                .myActions(List.of());
+
+        // 8. 거래가 있으면 약속 카드 내용 채우기
+        if (trade != null) {
+            LocalDate today = Kst.today();
+            response.tradeId(trade.getId())
+                    .tradeStartDate(trade.getTradeStdate())
+                    .tradeEndDate(trade.getTradeEndate())
+                    .appointmentAt(trade.getAppointmentAt())
+                    .appointmentPlace(trade.getAppointmentPlace())
+                    .handedOverAt(trade.getHandedOverAt())
+                    .returnReportedAt(trade.getReturnReportedAt())
+                    .overdue(trade.isOverdue(today))
+                    .cancelReason(trade.getCancelReason())
+                    .cancelReasonLabel(TradeCancelReason.labelOf(trade.getCancelReason()))
+                    .cancelReasonDetail(trade.getCancelReasonDetail())
+                    .canceledByMe(trade.getCanceledByUserId() == null ? null : trade.getCanceledByUserId().equals(user.getId()))
+                    .isAuthor(trade.getAuthor().getId().equals(user.getId()))
+                    .myActions(TradeAction.availableTo(trade, user.getId(), today).stream().map(Enum::name).toList());
+        }
+
+        return response.build();
     }
 
     /**

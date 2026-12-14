@@ -5,6 +5,8 @@ import com.zigu.ziguwas.S3.S3Service;
 import com.zigu.ziguwas.domains.block.repository.BlockRepository;
 import com.zigu.ziguwas.domains.chat.dto.ChatSendInfoDto;
 import com.zigu.ziguwas.domains.chat.dto.request.ChatMessageReqDto;
+import com.zigu.ziguwas.domains.chat.dto.response.ChatMessageDetailResDto;
+import com.zigu.ziguwas.domains.chat.dto.response.ChatRoomItemAndTradeInfoResDto;
 import com.zigu.ziguwas.domains.chat.dto.response.ChatRoomPreviewResDto;
 import com.zigu.ziguwas.domains.chat.entity.ChatMessage;
 import com.zigu.ziguwas.domains.chat.entity.ChatParticipant;
@@ -19,6 +21,8 @@ import com.zigu.ziguwas.domains.item.entity.ItemCategory;
 import com.zigu.ziguwas.domains.item.entity.ItemImage;
 import com.zigu.ziguwas.domains.item.entity.PostType;
 import com.zigu.ziguwas.domains.item.repository.ItemRepository;
+import com.zigu.ziguwas.domains.trade.entity.Trade;
+import com.zigu.ziguwas.domains.trade.entity.TradeStatus;
 import com.zigu.ziguwas.domains.trade.repository.TradeRepository;
 import com.zigu.ziguwas.domains.university.entity.University;
 import com.zigu.ziguwas.domains.user.entity.User;
@@ -39,6 +43,8 @@ import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.SliceImpl;
+import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.MessageDeliveryException;
 import org.springframework.messaging.simp.SimpMessageSendingOperations;
@@ -46,11 +52,14 @@ import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -148,6 +157,159 @@ class ChatContractS0Test {
         assertEquals(99L, dto.getItemId());
         assertNull(dto.getItemTitle());
         assertNull(dto.getItemImageUrl());
+    }
+
+    // 거래 흐름 — 채팅방 거래 정보의 약속 카드 칸. 거래가 없으면 새 칸은 null/false/빈 목록.
+    private ChatRoomItemAndTradeInfoResDto tradeInfo(User viewer, Trade trade) {
+        when(chatParticipantRepository.existsByChatRoomIdAndUserIdAndLeftAtIsNull("room1", viewer.getId())).thenReturn(true);
+        when(tradeRepository.findFirstByItemAndRenterIdAndRenteeIdOrderByIdDesc(item, author.getId(), other.getId()))
+                .thenReturn(Optional.ofNullable(trade));
+        return chatService.getChatroomItemAndTradeInfo(new CustomUserDetails(viewer), "room1");
+    }
+
+    private Trade.TradeBuilder supplyTrade(TradeStatus status) {
+        return Trade.builder().id(7L).item(item).renter(author).rentee(other).tradeStatus(status)
+                .tradeStdate(LocalDate.now().plusDays(3)).tradeEndate(LocalDate.now().plusDays(4));
+    }
+
+    @Test
+    void 거래_정보_거래가_없으면_새_칸은_비어있다() {
+        ChatRoomItemAndTradeInfoResDto dto = tradeInfo(other, null);
+
+        assertEquals("NO_TRADE", dto.getTradeStatus());
+        assertNull(dto.getTradeId());
+        assertNull(dto.getTradeStartDate());
+        assertNull(dto.getCancelReasonLabel());
+        assertNull(dto.getCanceledByMe());
+        assertNull(dto.getIsAuthor());
+        assertFalse(dto.isOverdue());
+        assertEquals(List.of(), dto.getMyActions());
+    }
+
+    @Test
+    void 거래_정보_myActions_는_역할별로_다르다() {
+        Trade requested = supplyTrade(TradeStatus.REQUESTED).build();
+        assertEquals(List.of("ACCEPT", "REJECT"), tradeInfo(author, requested).getMyActions());
+        assertEquals(List.of("WITHDRAW"), tradeInfo(other, requested).getMyActions());
+
+        Trade scheduled = supplyTrade(TradeStatus.SCHEDULED)
+                .appointmentAt(LocalDateTime.of(2026, 3, 10, 6, 0)).appointmentPlace("학생회관 앞").build();
+        ChatRoomItemAndTradeInfoResDto forAuthor = tradeInfo(author, scheduled);
+        assertEquals(List.of("SET_APPOINTMENT", "HAND_OVER", "CANCEL"), forAuthor.getMyActions());
+        assertTrue(forAuthor.getIsAuthor());
+        assertEquals(7L, forAuthor.getTradeId());
+        assertEquals("SCHEDULED", forAuthor.getTradeStatus());
+        assertEquals(scheduled.getTradeStdate(), forAuthor.getTradeStartDate());
+        assertEquals(scheduled.getTradeEndate(), forAuthor.getTradeEndDate());
+        assertEquals(scheduled.getAppointmentAt(), forAuthor.getAppointmentAt());
+        assertEquals("학생회관 앞", forAuthor.getAppointmentPlace());
+        ChatRoomItemAndTradeInfoResDto forOther = tradeInfo(other, scheduled);
+        assertEquals(List.of("CANCEL"), forOther.getMyActions());
+        assertFalse(forOther.getIsAuthor());
+    }
+
+    // 요청글 거래는 빌리는 사람이 글쓴이다.
+    @Test
+    void 거래_정보_요청글은_빌리는_사람이_글쓴이() {
+        Item demand = Item.builder().id(1L).user(author).title("우산").dayPerPrice(500L).postType(PostType.DEMAND).build();
+        when(itemRepository.findById(1L)).thenReturn(Optional.of(demand));
+        Trade trade = Trade.builder().id(8L).item(demand).renter(other).rentee(author).proposedByRenter(true)
+                .tradeStatus(TradeStatus.ACCEPTED)
+                .tradeStdate(LocalDate.now().plusDays(1)).tradeEndate(LocalDate.now().plusDays(2)).build();
+        when(chatParticipantRepository.existsByChatRoomIdAndUserIdAndLeftAtIsNull("room1", author.getId())).thenReturn(true);
+        when(tradeRepository.findFirstByItemAndRenterIdAndRenteeIdOrderByIdDesc(demand, other.getId(), author.getId()))
+                .thenReturn(Optional.of(trade));
+
+        ChatRoomItemAndTradeInfoResDto forAuthor = chatService.getChatroomItemAndTradeInfo(new CustomUserDetails(author), "room1");
+        ChatRoomItemAndTradeInfoResDto forRenter = chatService.getChatroomItemAndTradeInfo(new CustomUserDetails(other), "room1");
+
+        assertTrue(forAuthor.getIsAuthor());
+        assertEquals(List.of("SET_APPOINTMENT", "CANCEL"), forAuthor.getMyActions());
+        assertFalse(forRenter.getIsAuthor());
+        assertEquals(List.of("HAND_OVER", "CANCEL"), forRenter.getMyActions());
+    }
+
+    @Test
+    void 거래_정보_연체_반납신고_취소_칸() {
+        Trade late = supplyTrade(TradeStatus.IN_PROGRESS)
+                .tradeStdate(LocalDate.now().minusDays(5)).tradeEndate(LocalDate.now().minusDays(2))
+                .handedOverAt(LocalDateTime.now().minusDays(5)).build();
+        ChatRoomItemAndTradeInfoResDto overdue = tradeInfo(other, late);
+        assertTrue(overdue.isOverdue());
+        assertEquals(late.getHandedOverAt(), overdue.getHandedOverAt());
+        assertEquals(List.of("REPORT_RETURN"), overdue.getMyActions());
+
+        // 반납했어요를 누르면 반납일이 지났어도 연체가 아니다.
+        Trade reported = supplyTrade(TradeStatus.IN_PROGRESS)
+                .tradeStdate(LocalDate.now().minusDays(5)).tradeEndate(LocalDate.now().minusDays(2))
+                .handedOverAt(LocalDateTime.now().minusDays(5)).returnReportedAt(LocalDateTime.now()).build();
+        ChatRoomItemAndTradeInfoResDto waiting = tradeInfo(author, reported);
+        assertFalse(waiting.isOverdue());
+        assertEquals(reported.getReturnReportedAt(), waiting.getReturnReportedAt());
+
+        // 자동으로 끝난 거래는 누른 사람이 없다.
+        assertNull(tradeInfo(other, supplyTrade(TradeStatus.NOT_PROCEEDED).build()).getCanceledByMe());
+
+        Trade canceled = supplyTrade(TradeStatus.CANCELED)
+                .canceledByUserId(other.getId()).cancelReason("OTHER").cancelReasonDetail("개인 사정").build();
+        ChatRoomItemAndTradeInfoResDto mine = tradeInfo(other, canceled);
+        assertTrue(mine.getCanceledByMe());
+        assertEquals("OTHER", mine.getCancelReason());
+        assertEquals("기타(직접 입력)", mine.getCancelReasonLabel());
+        assertEquals("개인 사정", mine.getCancelReasonDetail());
+        assertEquals(List.of(), mine.getMyActions());
+        assertFalse(tradeInfo(author, canceled).getCanceledByMe());
+    }
+
+    // FE 와 약속한 JSON 이름 — boolean 칸이 "author" 처럼 바뀌어 나가지 않는다.
+    @Test
+    void 거래_정보_JSON_칸_이름() throws Exception {
+        String json = Jackson2ObjectMapperBuilder.json().build()
+                .writeValueAsString(tradeInfo(author, supplyTrade(TradeStatus.REQUESTED).build()));
+
+        assertTrue(json.contains("\"isAuthor\":true"), json);
+        assertFalse(json.contains("\"author\""), json);
+        assertTrue(json.contains("\"overdue\":false"), json);
+        assertTrue(json.contains("\"myActions\":[\"ACCEPT\",\"REJECT\"]"), json);
+    }
+
+    // 시스템 메시지(보낸 사람 null)가 섞인 메시지 목록 — 보낸 사람 조회를 건너뛴다.
+    @Test
+    void 메시지_목록_시스템_메시지는_보낸사람_조회를_건너뛴다() {
+        when(chatParticipantRepository.findByChatRoomIdAndUserId("room1", other.getId())).thenReturn(Optional.of(
+                ChatParticipant.builder().chatRoomId("room1").userId(other.getId()).build()));
+        when(chatMessageRepository.findByChatRoomIdAndTimestampAfter(eq("room1"), any(), any())).thenReturn(new SliceImpl<>(List.of(
+                ChatMessage.builder().id("s1").chatRoomId("room1").message("거래가 수락됐어요.")
+                        .messageType("TRADE_ACCEPTED").tradeId(7L).timestamp(LocalDateTime.now()).build(),
+                ChatMessage.builder().id("m1").chatRoomId("room1").senderId(author.getId()).message("안녕")
+                        .timestamp(LocalDateTime.now()).build())));
+
+        List<ChatMessageDetailResDto> content = chatService
+                .getChatroomDetail(new CustomUserDetails(other), "room1", 0, 20).getContent();
+
+        assertNull(content.get(0).getSenderId());
+        assertNull(content.get(0).getSenderName());
+        assertEquals("TRADE_ACCEPTED", content.get(0).getMessageType());
+        assertEquals(7L, content.get(0).getTradeId());
+        assertEquals("n10", content.get(1).getSenderName());
+        assertNull(content.get(1).getMessageType());
+        verify(userRepository, never()).findById(null);
+    }
+
+    // 마지막 메시지가 시스템 메시지인 방의 미리보기 — 보낸 사람 ID 만 null.
+    @Test
+    void chatroomsPreview_마지막이_시스템_메시지면_lastSenderId_null() {
+        when(chatParticipantRepository.findAllByUserIdAndLeftAtIsNull(other.getId())).thenReturn(List.of(
+                ChatParticipant.builder().chatRoomId("room1").userId(other.getId()).build()));
+        when(chatMessageRepository.findFirstByChatRoomIdAndTimestampAfterOrderByTimestampDesc(eq("room1"), any()))
+                .thenReturn(Optional.of(ChatMessage.builder().id("s1").chatRoomId("room1").message("거래가 수락됐어요.")
+                        .messageType("TRADE_ACCEPTED").tradeId(7L).timestamp(LocalDateTime.now()).build()));
+
+        ChatRoomPreviewResDto dto = chatService.getChatroomsPreview(new CustomUserDetails(other)).get(0);
+
+        assertEquals("거래가 수락됐어요.", dto.getLastMessage());
+        assertEquals("s1", dto.getLastMessageId());
+        assertNull(dto.getLastSenderId());
     }
 
     private ChatMessageReqDto reqWithClientId(String clientMessageId) throws Exception {
