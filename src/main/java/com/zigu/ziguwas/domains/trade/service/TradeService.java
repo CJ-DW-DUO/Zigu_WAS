@@ -7,6 +7,7 @@ import com.zigu.ziguwas.domains.item.entity.ItemStatus;
 import com.zigu.ziguwas.domains.item.entity.PostType;
 import com.zigu.ziguwas.domains.item.repository.ItemRepository;
 import jakarta.persistence.EntityNotFoundException;
+import org.hibernate.Hibernate;
 import com.zigu.ziguwas.domains.notification.entity.NotificationType;
 import com.zigu.ziguwas.domains.notification.event.NotificationCreatedEvent;
 import com.zigu.ziguwas.domains.trade.dto.request.TradeAppointmentReqDto;
@@ -98,13 +99,14 @@ public class TradeService {
      * 거래의 매물 불러오기 (소프트 딜리트된 아이템이면 DELETED_ITEM 반환)
      */
     private Item getTradeItem(Trade trade){
-        Item item;
-        try {
-            item = trade.getItem();
-        } catch (EntityNotFoundException e) {
+        Item item = trade.getItem();
+        if(item == null){
             throw new CustomException(ErrorCode.DELETED_ITEM);
         }
-        if(item == null){
+        try {
+            // LAZY 프록시라 여기서 읽어 와야 지워진 아이템이 드러난다
+            Hibernate.initialize(item);
+        } catch (EntityNotFoundException e) {
             throw new CustomException(ErrorCode.DELETED_ITEM);
         }
         return item;
@@ -278,6 +280,10 @@ public class TradeService {
         if (startDate == null || endDate == null || endDate.isBefore(Kst.today())) {
             throw new CustomException(ErrorCode.INVALID_DESIRED_PERIOD);
         }
+        // 시작일이 지난 제안은 만들어도 수락할 수 없으므로 막는다 (수락 규칙과 같이 시작일 당일까지 허용)
+        if (startDate.isBefore(Kst.today())) {
+            throw new CustomException(ErrorCode.TRADE_PAST_DATE);
+        }
 
         // 11. 제안 전송. 수락일은 제안 당시에 존재하지 않으므로 미기입
         Trade trade = Trade.builder()
@@ -329,28 +335,28 @@ public class TradeService {
 
         // 2. 거래 조회 (철회·자동 닫기와 동시에 처리되지 않도록 행 잠금)
         Trade trade = getTradeForUpdate(tradeId);
+        requireParty(trade, responder.getId());
 
-        // 3. 매물 조회
-        Item item = getTradeItem(trade);
-        // 수락은 같은 아이템의 다른 수락과 겹치지 않도록 아이템 행을 잠근다. 잠그기 전에 아이템을 한 번이라도 읽으면
-        // 그 값이 그대로 남아 앞선 수락이 바꾼 상태를 못 보므로, 아래에서 아이템을 읽기 전에 잠근다.
-        if (isApproved) {
-            item = itemRepository.findByIdForUpdate(item.getId())
-                    .orElseThrow(() -> new CustomException(ErrorCode.DELETED_ITEM));
-        }
-
-        // 4. 응답 권한자 일치 확인
+        // 3. 응답 권한자 일치 확인. 아래에서 아이템을 잠그기 전까지는 아이템을 읽지 않고 거래만으로 판단한다.
         // 공급글은 임대인이, 요청글은 요청글 작성자(임차인)가 제안에 응답한다.
-        boolean isDemand = item.getPostType() == PostType.DEMAND;
-        User expectedResponder = isDemand ? trade.getRentee() : trade.getRenter();
-        if(!responder.getId().equals(expectedResponder.getId())) {
-            throw new CustomException(isDemand ? ErrorCode.REQUESTER_NOT_MATCHED : ErrorCode.RENTER_NOT_MATCHED);
+        if(!responder.getId().equals(trade.getAuthor().getId())) {
+            throw new CustomException(
+                    trade.isProposedByRenter() ? ErrorCode.REQUESTER_NOT_MATCHED : ErrorCode.RENTER_NOT_MATCHED);
         }
 
-        // 5. 거래 요청 상태 확인(대여 오류 방지)
+        // 4. 거래 요청 상태 확인(대여 오류 방지)
         if(!trade.getTradeStatus().equals(TradeStatus.REQUESTED)) {
             throw new CustomException(ErrorCode.TRADE_STATUS_NOT_REQUESTED);
         }
+
+        // 5. 매물 조회
+        // 수락은 같은 아이템의 다른 수락과 겹치지 않도록 아이템 행을 잠그고 읽는다. 잠그기 전에 아이템을 한 번이라도
+        // 읽으면 그 값이 그대로 남아 앞선 수락이 바꾼 상태를 못 본다(프록시에서 ID 만 꺼내는 것은 읽기가 아니다).
+        Item item = isApproved
+                ? itemRepository.findByIdForUpdate(trade.getItem().getId())
+                        .orElseThrow(() -> new CustomException(ErrorCode.DELETED_ITEM))
+                : getTradeItem(trade);
+        boolean isDemand = item.getPostType() == PostType.DEMAND;
 
         // 7. 대여 승인 혹은 거절 분기
         if(isApproved){
@@ -367,9 +373,10 @@ public class TradeService {
             }
 
             // 7A - 1. 겹치는 기간이 이중 승인되지 않았는지 최종 검증.
-            // 아이템 락을 얻은 뒤에 조회하므로 먼저 커밋된 다른 수락이 보인다
-            if (!tradeRepository.findOverlappingTradesForUpdate(
-                    item, TradeStatus.AGREED, trade.getTradeStdate(), trade.getTradeEndate()).isEmpty()) {
+            // 아이템 락을 얻은 뒤에 조회하므로 먼저 커밋된 다른 수락이 보인다. 다른 거래 행은 잠그지 않는다
+            // (전달·취소 버튼은 거래 → 아이템 순서로 잠그므로, 여기서 거래 행까지 잠그면 교착이 생긴다)
+            if (tradeRepository.existsOverlappingTrade(
+                    item, TradeStatus.AGREED, trade.getTradeStdate(), trade.getTradeEndate())) {
                 throw new CustomException(ErrorCode.TRADE_PERIOD_CONFLICT);
             }
             // 신청 이후 승인 사이에 등록자가 해당 기간을 차단했을 수도 있으므로 승인 시점에도 재검증
@@ -439,15 +446,18 @@ public class TradeService {
      */
     private Trade getTradeForAction(User user, Long tradeId, TradeAction action) {
         Trade trade = getTradeForUpdate(tradeId);
-
-        // 당사자가 아니면 거래가 있는지도 알리지 않는다
-        if (!user.getId().equals(trade.getRenter().getId()) && !user.getId().equals(trade.getRentee().getId())) {
-            throw new CustomException(ErrorCode.TRADE_NOT_FOUND);
-        }
+        requireParty(trade, user.getId());
         if (!action.isAllowedUser(trade, user.getId())) {
             throw new CustomException(ErrorCode.TRADE_ROLE_NOT_ALLOWED);
         }
         return trade;
+    }
+
+    // 당사자가 아니면 거래가 있는지도 알리지 않는다
+    private void requireParty(Trade trade, Long userId) {
+        if (!userId.equals(trade.getRenter().getId()) && !userId.equals(trade.getRentee().getId())) {
+            throw new CustomException(ErrorCode.TRADE_NOT_FOUND);
+        }
     }
 
     private void requireState(Trade trade, TradeAction action) {
@@ -656,6 +666,7 @@ public class TradeService {
 
         // 2. 거래조회 (자동 반납 완료와 동시에 처리되지 않도록 행 잠금)
         Trade trade = getTradeForUpdate(tradeId);
+        requireParty(trade, user.getId());
 
         // 3. 매물 조회
         Item item = getTradeItem(trade);

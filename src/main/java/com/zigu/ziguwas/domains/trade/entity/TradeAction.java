@@ -43,8 +43,10 @@ public enum TradeAction {
             case ACCEPT -> status == TradeStatus.REQUESTED && !trade.getTradeStdate().isBefore(todayKst)
                     && !isMatchedDemand(trade.getItem());
             case REJECT, WITHDRAW -> status == TradeStatus.REQUESTED;
-            case SET_APPOINTMENT, CANCEL -> TradeStatus.BEFORE_HANDOVER.contains(status);
-            case HAND_OVER -> TradeStatus.BEFORE_HANDOVER.contains(status) && !trade.getTradeEndate().isBefore(todayKst);
+            case CANCEL -> TradeStatus.BEFORE_HANDOVER.contains(status);
+            // 반납일이 지나면 약속을 정하거나 전달할 수 없다 (취소는 가능)
+            case SET_APPOINTMENT, HAND_OVER ->
+                    TradeStatus.BEFORE_HANDOVER.contains(status) && !trade.getTradeEndate().isBefore(todayKst);
             case REPORT_RETURN -> status == TradeStatus.IN_PROGRESS && trade.getReturnReportedAt() == null;
             case CONFIRM_RETURN -> status == TradeStatus.IN_PROGRESS;
             case DISPUTE_RETURN -> status == TradeStatus.IN_PROGRESS && trade.getReturnReportedAt() != null;

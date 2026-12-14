@@ -189,6 +189,35 @@ class TradeFlowPgTest {
                 "SELECT count(*) FROM trade WHERE item_id = ? AND trade_status = 'ACCEPTED'", Integer.class, item.getId()));
     }
 
+    @Test
+    void 기간이_겹치는_신청_2건을_동시에_수락하면_하나만_성공한다() {
+        // 신청 잠금이 생기기 전에 쌓인 겹치는 신청을 흉내낸다
+        Long first = saveTrade(TradeStatus.REQUESTED).getId();
+        Long second = tradeRepository.save(Trade.builder().item(item).renter(owner).rentee(otherBorrower)
+                .dayPerPrice(1000L).period(3L).tradeStatus(TradeStatus.REQUESTED)
+                .tradeStdate(start).tradeEndate(end).tradeReqdate(Kst.today()).build()).getId();
+
+        List<ErrorCode> errors = race(() -> itemRepository.findByIdForUpdate(item.getId()),
+                () -> tradeService.offerResponse(new CustomUserDetails(owner), first, true),
+                () -> tradeService.offerResponse(new CustomUserDetails(owner), second, true));
+
+        assertEquals(1, errors.stream().filter(e -> e == null).count(), errors.toString());
+        assertTrue(errors.contains(ErrorCode.TRADE_PERIOD_CONFLICT), errors.toString());
+    }
+
+    @Test
+    void 지워진_물건의_거래_버튼은_DELETED_ITEM() {
+        Long tradeId = saveTrade(TradeStatus.REQUESTED).getId();
+        jdbc.update("UPDATE item SET is_deleted = true WHERE item_id = ?", item.getId());
+
+        assertEquals(ErrorCode.DELETED_ITEM,
+                errorOf(() -> tradeService.withdraw(new CustomUserDetails(borrower), tradeId)));
+        assertEquals(ErrorCode.DELETED_ITEM,
+                errorOf(() -> tradeService.offerResponse(new CustomUserDetails(owner), tradeId, false)));
+        assertEquals(ErrorCode.DELETED_ITEM,
+                errorOf(() -> tradeService.offerResponse(new CustomUserDetails(owner), tradeId, true)));
+    }
+
     private Long saveProposal(User renter, LocalDate from) {
         return tradeRepository.save(Trade.builder().item(item).renter(renter).rentee(borrower).proposedByRenter(true)
                 .dayPerPrice(1000L).period(3L).tradeStatus(TradeStatus.REQUESTED)
