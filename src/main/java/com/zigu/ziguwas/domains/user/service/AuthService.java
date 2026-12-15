@@ -58,6 +58,15 @@ public class AuthService {
     // 회원가입용 이메일 인증 Redis key(이메일 그대로)와 겹치지 않도록 분리한 prefix
     private static final String PW_RESET_PREFIX = "PWRESET:";
 
+    // 인증이 끝났다는 표시는 인증코드와 다른 key 에 둔다. 같은 key 에 "DONE" 을 쓰면 code 를 "DONE" 으로 보내 인증을 통과·연장할 수 있다.
+    private static final String SIGNUP_DONE_PREFIX = "SIGNUPDONE:";
+    private static final String PW_RESET_DONE_PREFIX = "PWRESETDONE:";
+    private static final String DONE = "DONE";
+
+    // 인증 완료 상태 유지 시간(ms): 회원가입 10분, 비밀번호 재설정 5분
+    private static final long SIGNUP_DONE_TTL_MS = 600 * 1000L;
+    private static final long PW_RESET_DONE_TTL_MS = 300 * 1000L;
+
     // 같은 이메일로 인증번호를 다시 요청할 수 있을 때까지의 대기 표시 / 오답 시도 횟수 기록 Redis key prefix
     // (인증코드 key 앞에 붙인다: 회원가입은 이메일 그대로, 비밀번호 재설정은 PWRESET:이메일)
     private static final String SEND_COOLDOWN_PREFIX = "VERIFYCOOL:";
@@ -350,8 +359,8 @@ public class AuthService {
                 // 인증 코드는 삭제
                 keyValueService.deleteData(email);
                 keyValueService.deleteData(VERIFY_FAIL_PREFIX + email);
-                // 인증된 메일 상태는 10분간 유지하도록
-                keyValueService.setDataExpire(email, "DONE", 600 * 1000);
+                // 인증된 메일 상태는 10분간 유지하도록 (인증코드와 다른 key)
+                keyValueService.setDataExpire(SIGNUP_DONE_PREFIX + email, DONE, SIGNUP_DONE_TTL_MS);
             } else {
                 // 인증 정보가 다를경우 틀린 횟수를 기록하고 예외
                 recordVerifyFailure(email);
@@ -402,7 +411,8 @@ public class AuthService {
      * @param dto 이메일, 인증코드
      */
     public void passwordResetEmailVerify(EmailVerifyReqDto dto) {
-        String key = PW_RESET_PREFIX + normalizeEmail(dto.getEmail());
+        String email = normalizeEmail(dto.getEmail());
+        String key = PW_RESET_PREFIX + email;
 
         // 같은 이메일의 확인(횟수 확인 → 코드 비교 → 오답 기록)은 한 번에 하나씩만 처리해, 동시에 보내도 오답 횟수 제한이 넘어가지 않게 한다.
         synchronized (lockFor(key)) {
@@ -417,10 +427,10 @@ public class AuthService {
 
             // 2. 인증코드 매치 확인
             if(savedCode.equals(dto.getCode())){
-                // 인증 코드는 삭제하고, 인증된 상태를 10분간 유지
+                // 인증 코드는 삭제하고, 인증된 상태를 5분간 유지 (인증코드와 다른 key)
                 keyValueService.deleteData(key);
                 keyValueService.deleteData(VERIFY_FAIL_PREFIX + key);
-                keyValueService.setDataExpire(key, "DONE", 600 * 1000);
+                keyValueService.setDataExpire(PW_RESET_DONE_PREFIX + email, DONE, PW_RESET_DONE_TTL_MS);
             } else {
                 recordVerifyFailure(key);
                 throw new CustomException(ErrorCode.VERIFY_CODE_NOT_MATCHED);
@@ -431,17 +441,18 @@ public class AuthService {
     /**
      * 인증 완료된 이메일의 비밀번호를 새 비밀번호로 즉시 변경
      *
-     * 회원가입 때와 동일하게, 인증 완료 상태(Redis의 "DONE")를 확인한 뒤 바로 반영합니다.
+     * 회원가입 때와 동일하게, 인증 완료 상태(인증코드와 다른 key 의 "DONE")를 확인한 뒤 바로 반영합니다.
+     * 비밀번호가 바뀌면 기존 로그인(refresh 토큰)은 모두 무효가 된다.
      *
      * @param dto 이메일, 새 비밀번호, 확인용 비밀번호
      */
     @Transactional
     public void resetPassword(PasswordResetReqDto dto) {
         String email = normalizeEmail(dto.getEmail());
-        String key = PW_RESET_PREFIX + email;
+        String doneKey = PW_RESET_DONE_PREFIX + email;
 
         // 1. 해당 이메일이 인증 완료 상태인지 확인
-        if(!"DONE".equals(keyValueService.getData(key))){
+        if(!DONE.equals(keyValueService.getData(doneKey))){
             throw new CustomException(ErrorCode.EMAIL_NOT_VERIFIED);
         }
 
@@ -456,7 +467,10 @@ public class AuthService {
         user.updatePassWord(passwordEncoder.encode(dto.getNewPassword()));
 
         // 4. 인증 상태 정리
-        keyValueService.deleteData(key);
+        keyValueService.deleteData(doneKey);
+
+        // 5. 이미 발급된 refresh 토큰으로는 더 이상 재발급할 수 없게
+        tokenService.deleteRefreshToken(user.getId());
     }
 
     /**
@@ -486,10 +500,10 @@ public class AuthService {
         validateEmail(email);
 
         // 2. 해당 이메일이 현재 인증 상태인지
-        if(keyValueService.getData(email) == null || !keyValueService.getData(email).equals("DONE")){
+        if(!DONE.equals(keyValueService.getData(SIGNUP_DONE_PREFIX + email))){
             throw new CustomException(ErrorCode.EMAIL_NOT_VERIFIED);
         }
-        keyValueService.deleteData(email);
+        keyValueService.deleteData(SIGNUP_DONE_PREFIX + email);
 
         // 3. 대학 찾기
 
@@ -510,7 +524,8 @@ public class AuthService {
                 .email(email)
                 .password(passwordEncoder.encode(dto.getPassword()))
                 .univ(univ)
-                .profilePhotoUrl(dto.getProfileImageUrl())
+                // 가입 때 받은 사진 URL 은 저장하지 않는다(남의 S3 파일을 가리켜 두었다가 프로필 변경 때 지우게 만들 수 있다). 사진은 가입 뒤 프로필 수정 API 로 올린다.
+                .profilePhotoUrl(null)
                 .termsAgreed(dto.isTermsAgreed())
                 .termsVersion(CURRENT_TERMS_VERSION)
                 .veriStatus(VerificationStatus.CERTIFIED)
@@ -569,6 +584,7 @@ public class AuthService {
         // 기존 비밀번호를 기억해 로그인에 성공했다면, 이전에 요청했던 비밀번호 재설정 인증 상태(코드 발송/DONE)는 철회
         // (재설정을 요청했지만 실제로는 비밀번호를 기억해서 그냥 로그인한 케이스 방어)
         keyValueService.deleteData(PW_RESET_PREFIX + email);
+        keyValueService.deleteData(PW_RESET_DONE_PREFIX + email);
 
         // 3. JWT 토큰 발급
         String accessToken = createAccessToken(email);
@@ -580,6 +596,7 @@ public class AuthService {
         // 4. 리프레쉬 토큰 헤더에 붙이는 작업
         ResponseCookie refreshCookie = ResponseCookie.from("refreshToken", refreshToken)
                 .httpOnly(true)
+                .sameSite("Lax")
                 .path("/")
                 .maxAge(7*24*60*60) // 일주일
                 .build();
@@ -588,6 +605,7 @@ public class AuthService {
         // 5. 액세스 토큰 헤더에 붙이는 작업
         ResponseCookie accessCookie = ResponseCookie.from("accessToken", accessToken)
                 .httpOnly(true)
+                .sameSite("Lax")
                 .path("/")
                 .maxAge(12*60*60) // 12시간
                 .build();
@@ -673,6 +691,7 @@ public class AuthService {
         // 리프레쉬 토큰 또한 계송 갱신시키는 회전형 토큰 전략 적용
         ResponseCookie refreshCookie = ResponseCookie.from("refreshToken", newRefreshToken)
                 .httpOnly(true)
+                .sameSite("Lax")
                 .path("/")
                 .maxAge(7 * 24 * 60 * 60)
                 .build();
@@ -680,6 +699,7 @@ public class AuthService {
 
         ResponseCookie accessCookie = ResponseCookie.from("accessToken", newAccessToken)
                 .httpOnly(true)
+                .sameSite("Lax")
                 .path("/")
                 .maxAge(12 * 60 * 60)
                 .build();
@@ -722,6 +742,9 @@ public class AuthService {
         // 4. 새 비밀번호 암호화 및 반영
         String encodedPassword = passwordEncoder.encode(reqDto.getNewPassword());
         user.updatePassWord(encodedPassword);
+
+        // 5. 다른 기기의 로그인은 끊는다(refresh 토큰 삭제). 지금 요청의 access 토큰은 만료 때까지 유효하다.
+        tokenService.deleteRefreshToken(userId);
     }
 
 

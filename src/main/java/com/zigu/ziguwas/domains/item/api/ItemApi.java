@@ -253,10 +253,15 @@ public interface ItemApi {
             @ApiResponse(responseCode = "200", description = "조회 성공",
                     content = @Content(schema = @Schema(implementation = ItemBlockRangeResDto.class))
             ),
-            @ApiResponse(responseCode = "400", description = "조회 기간이 잘못됨 (종료일이 시작일보다 빠름)",
-                    content = @Content(examples = @ExampleObject(value = """
-                        { "status": 400, "message": "종료일은 시작일보다 빠를 수 없습니다." }
-                        """))
+            @ApiResponse(responseCode = "400", description = "조회 기간이 잘못됨 (종료일이 시작일보다 빠름 / 기간이 366일 초과)",
+                    content = @Content(examples = {
+                            @ExampleObject(name = "종료일이 시작일보다 빠름", value = """
+                                { "status": 400, "message": "종료일은 시작일보다 빠를 수 없습니다." }
+                                """),
+                            @ExampleObject(name = "기간이 366일 초과", value = """
+                                { "status": 400, "message": "조회 기간은 최대 366일을 넘을 수 없습니다." }
+                                """)
+                    })
             ),
             @ApiResponse(responseCode = "403", description = "다른 대학 사용자의 조회",
                     content = @Content(examples = @ExampleObject(value = """
