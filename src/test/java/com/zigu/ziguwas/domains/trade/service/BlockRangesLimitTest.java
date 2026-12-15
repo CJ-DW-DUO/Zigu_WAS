@@ -25,7 +25,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-/** B-04: 대여 불가 기간 조회는 from~to 가 366일을 넘으면 400(INVALID_DATE_RANGE). */
+/** B-04: 대여 불가 기간 조회는 from~to 가 366일을 넘으면 400(DATE_RANGE_TOO_LONG). 종료일이 더 빠른 경우는 INVALID_DATE_RANGE. */
 class BlockRangesLimitTest {
 
     TradeRepository tradeRepository = mock(TradeRepository.class);
@@ -58,7 +58,7 @@ class BlockRangesLimitTest {
     void 일년을_넘는_기간은_거절하고_차단_일정을_펼치지_않는다() {
         CustomException e = assertThrows(CustomException.class, () -> service.getBlockRanges(10L, 1L, FROM, FROM.plusDays(367)));
 
-        assertEquals(ErrorCode.INVALID_DATE_RANGE, e.getErrorCode());
+        assertEquals(ErrorCode.DATE_RANGE_TOO_LONG, e.getErrorCode());
         verifyNoInteractions(itemBlockService);
     }
 
@@ -67,7 +67,7 @@ class BlockRangesLimitTest {
         CustomException e = assertThrows(CustomException.class,
                 () -> service.getBlockRanges(10L, 1L, LocalDate.of(1900, 1, 1), LocalDate.of(9999, 12, 31)));
 
-        assertEquals(ErrorCode.INVALID_DATE_RANGE, e.getErrorCode());
+        assertEquals(ErrorCode.DATE_RANGE_TOO_LONG, e.getErrorCode());
     }
 
     @Test

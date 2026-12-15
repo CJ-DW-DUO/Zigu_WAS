@@ -829,9 +829,12 @@ public class TradeService {
         LocalDate rangeFrom = (from != null) ? from : Kst.today();
         LocalDate rangeTo = (to != null) ? to : rangeFrom.plusDays(DEFAULT_BLOCK_RANGE_WINDOW_DAYS);
 
-        // 조회 기간은 최대 366일. 기간이 길면 요일 차단을 하루씩 펼치느라 서버가 오래 붙잡힌다.
-        if (rangeTo.isBefore(rangeFrom) || ChronoUnit.DAYS.between(rangeFrom, rangeTo) > MAX_BLOCK_RANGE_DAYS) {
+        if (rangeTo.isBefore(rangeFrom)) {
             throw new CustomException(ErrorCode.INVALID_DATE_RANGE);
+        }
+        // 조회 기간은 최대 366일. 기간이 길면 요일 차단을 하루씩 펼치느라 서버가 오래 붙잡힌다.
+        if (ChronoUnit.DAYS.between(rangeFrom, rangeTo) > MAX_BLOCK_RANGE_DAYS) {
+            throw new CustomException(ErrorCode.DATE_RANGE_TOO_LONG);
         }
 
         // 공급글은 신청만 해도 기간이 잠기고, 요청글은 성사된 거래만 보여 준다
