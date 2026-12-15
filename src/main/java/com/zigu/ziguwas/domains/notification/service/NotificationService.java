@@ -9,6 +9,7 @@ import com.zigu.ziguwas.domains.notification.entity.NotificationCategory;
 import com.zigu.ziguwas.domains.notification.entity.NotificationType;
 import com.zigu.ziguwas.domains.notification.event.NotificationCreatedEvent;
 import com.zigu.ziguwas.domains.notification.repository.NotificationRepository;
+import com.zigu.ziguwas.domains.user.entity.NotificationSetting;
 import com.zigu.ziguwas.domains.user.entity.User;
 import com.zigu.ziguwas.domains.user.repository.UserRepository;
 import com.zigu.ziguwas.exception.CustomException;
@@ -17,7 +18,6 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
@@ -36,10 +36,9 @@ public class NotificationService {
      *
      * @param event 알림 생성 이벤트
      */
-    // 알림 저장은 AFTER_COMMIT 리스너에서 불린다. 이때 걸쳐 있는 트랜잭션은 이미 커밋된 것이라 거기에 참여하면 저장이 커밋되지 않고 사라진다.
-    // 그래서 항상 새 트랜잭션으로 저장한다 (PushTokenService#deleteInvalidToken 과 같은 이유).
-    // ponytail: 이 안에서 Expo 푸시 HTTP(3s/5s)까지 돌아 그동안 커넥션 1개를 쥔다. 풀 고갈이 보이면 저장만 REQUIRES_NEW 로 분리
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    // 일부러 @Transactional 을 걸지 않는다. 호출하는 AFTER_COMMIT 리스너는 이미 끝난 트랜잭션 위에서 돌아 거기에 참여하면 저장이 커밋되지 않고,
+    // 메서드 전체를 새 트랜잭션으로 감싸면 Expo 푸시 HTTP(연결 3초·읽기 5초)가 도는 동안 DB 연결을 쥔다(풀 5개).
+    // 그래서 조회·저장은 repository 호출마다 짧은 트랜잭션으로 바로 커밋하고, 푸시는 그 커밋 뒤에 트랜잭션 밖에서 보낸다.
     public void createNotification(NotificationCreatedEvent event) {
 
         // 1. 해당 알림을 유저가 켰는지 확인
@@ -195,11 +194,12 @@ public class NotificationService {
                 () -> new CustomException(ErrorCode.USER_NOT_FOUND)
         );
 
-        // 2. 알림 설정 업데이트
-        user.getNotificationSetting().updateNotificationSetting(
-                dto.isChatNotiEnabled(),
-                dto.isTradeNotiEnabled(),
-                dto.isMarketingNotiEnabled()
+        // 2. 알림 설정 업데이트 (보내지 않은 항목은 지금 값을 그대로 둔다)
+        NotificationSetting current = user.getNotificationSetting();
+        current.updateNotificationSetting(
+                dto.getChatNotiEnabled() != null ? dto.getChatNotiEnabled() : current.isChatNotiEnabled(),
+                dto.getTradeNotiEnabled() != null ? dto.getTradeNotiEnabled() : current.isTradeNotiEnabled(),
+                dto.getMarketingNotiEnabled() != null ? dto.getMarketingNotiEnabled() : current.isMarketingNotiEnabled()
         );
 
 
