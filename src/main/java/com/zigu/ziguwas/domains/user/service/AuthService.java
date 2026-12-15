@@ -28,6 +28,7 @@ import com.zigu.ziguwas.domains.user.repository.UserRepository;
 import com.zigu.ziguwas.exception.CustomException;
 import com.zigu.ziguwas.exception.ErrorCode;
 import com.zigu.ziguwas.kv.KeyValueService;
+import com.zigu.ziguwas.kv.RateLimiter;
 import com.zigu.ziguwas.security.JwtUtil;
 import com.zigu.ziguwas.security.TokenService;
 import io.jsonwebtoken.JwtException;
@@ -78,6 +79,22 @@ public class AuthService {
     private static final int MAX_VERIFY_FAILURES = 5;
     private static final long VERIFY_FAIL_WINDOW_MS = 60 * 1000L;
 
+    // 인증 메일 발송 상한: 요청 IP 별 1시간 30통, 서버 전체 하루 300통(Gmail 하루 한도 아래)
+    private static final String MAIL_IP_PREFIX = "MAILIP:";
+    private static final String MAIL_DAY_KEY = "MAILDAY";
+    private static final int MAX_MAIL_PER_IP = 30;
+    private static final long MAIL_IP_WINDOW_MS = 60 * 60 * 1000L;
+    private static final int MAX_MAIL_PER_DAY = 300;
+    private static final long MAIL_DAY_WINDOW_MS = 24 * 60 * 60 * 1000L;
+
+    // 로그인 제한: 이메일별로 10분 안에 5번 시도하면 10분 잠그고, IP 별로는 틀린 시도가 10분에 50번이 되면 막는다(성공한 로그인은 세지 않는다 — 학교 공용 IP 배려).
+    private static final String LOGIN_TRY_PREFIX = "LOGINTRY:";
+    private static final String LOGIN_LOCK_PREFIX = "LOGINLOCK:";
+    private static final String LOGIN_IP_PREFIX = "LOGINIP:";
+    private static final int MAX_LOGIN_TRIES = 5;
+    private static final long LOGIN_LOCK_MS = 10 * 60 * 1000L;
+    private static final int MAX_LOGIN_FAILS_PER_IP = 50;
+
     // 같은 이메일의 인증번호 발송·확인을 한 번에 하나씩만 처리하기 위한 잠금 개수.
     // 이메일마다 잠금을 만들면 아무 이메일이나 보내서 메모리를 늘릴 수 있어, 고정된 개수의 잠금을 이메일 해시로 나눠 쓴다.
     // ponytail: JVM 안에서만 막는 잠금이라 서버 1대 전제다. 서버를 여러 대로 늘리면 횟수를 DB 에서 한 문장 upsert(…RETURNING)로 세는 방식으로 옮긴다.
@@ -91,6 +108,7 @@ public class AuthService {
     private final UniversityRepository universityRepository;
     private final JavaMailSender mailSender;
     private final KeyValueService keyValueService;
+    private final RateLimiter rateLimiter;
     private final PasswordEncoder passwordEncoder;
     private final JwtUtil jwtUtil;
     private final TokenService tokenService;
@@ -202,6 +220,28 @@ public class AuthService {
     }
 
     /**
+     * 인증 메일을 보내도 되는지 요청 IP 별·서버 전체 상한을 확인하고 한 통 쓴다
+     *
+     * 넘으면 메일이 나가지 않으므로, 앞서 건 재발송 대기를 풀어 둔다.
+     *
+     * @param codeKey 인증코드를 저장하는 Redis key
+     * @param clientIp 요청 IP
+     */
+    private void reserveMailQuota(String codeKey, String clientIp) {
+        try {
+            if (!rateLimiter.tryAcquire(MAIL_IP_PREFIX + clientIp, MAX_MAIL_PER_IP, MAIL_IP_WINDOW_MS)) {
+                throw new CustomException(ErrorCode.TOO_MANY_REQUESTS);
+            }
+            if (!rateLimiter.tryAcquire(MAIL_DAY_KEY, MAX_MAIL_PER_DAY, MAIL_DAY_WINDOW_MS)) {
+                throw new CustomException(ErrorCode.EMAIL_DAILY_LIMIT_EXCEEDED);
+            }
+        } catch (CustomException e) {
+            keyValueService.deleteData(SEND_COOLDOWN_PREFIX + codeKey);
+            throw e;
+        }
+    }
+
+    /**
      * 인증번호를 이미 너무 많이 틀렸는지 검증
      *
      * @param codeKey 인증코드를 저장하는 Redis key
@@ -262,14 +302,17 @@ public class AuthService {
      * 요청한 쪽이 대기 키를 못 보고 통과하고(메일 2통) 메일 발송 동안 DB 연결과 잠금을 붙잡는다.
      *
      * @param dto 이메일
+     * @param clientIp 요청 IP (발송 횟수 제한용)
      */
-    public void emailCodeSend(EmailReqDto dto) {
+    public void emailCodeSend(EmailReqDto dto, String clientIp) {
         String email = normalizeEmail(dto.getEmail());
         // 1. 이메일 검증
         validateEmail(email);
 
         // 같은 이메일로 너무 빨리 다시 요청하면 거절 (통과하면 재발송 대기도 함께 건다)
         reserveSendCooldown(email);
+        // IP 별·서버 전체 발송 상한 확인
+        reserveMailQuota(email, clientIp);
 
         // 2. 인증코드 생성 및 레디스 저장
 
@@ -334,8 +377,9 @@ public class AuthService {
      * 트랜잭션을 걸지 않는다(이유는 emailCodeSend 와 같다). 키-값 저장은 호출마다 바로 커밋된다.
      *
      * @param dto 이메일
+     * @param clientIp 요청 IP (발송 횟수 제한용)
      */
-    public void passwordResetEmailSend(EmailReqDto dto) {
+    public void passwordResetEmailSend(EmailReqDto dto, String clientIp) {
         String email = normalizeEmail(dto.getEmail());
         // 1. 가입된 유저인지 확인
         if(!userRepository.existsByEmail(email)){
@@ -344,6 +388,8 @@ public class AuthService {
 
         // 같은 이메일로 너무 빨리 다시 요청하면 거절 (통과하면 재발송 대기도 함께 건다)
         reserveSendCooldown(PW_RESET_PREFIX + email);
+        // IP 별·서버 전체 발송 상한 확인
+        reserveMailQuota(PW_RESET_PREFIX + email, clientIp);
 
         // 2. 인증코드 생성 및 레디스 저장 (회원가입용 key와 구분되는 prefix 사용)
         String verificationCode = String.valueOf((int)(Math.random() * 899999) + 100000);
@@ -425,6 +471,10 @@ public class AuthService {
 
         // 5. 이미 발급된 refresh 토큰으로는 더 이상 재발급할 수 없게
         tokenService.deleteRefreshToken(user.getId());
+
+        // 6. 로그인 실패로 잠겨 있었다면 풀어 준다 — 이메일 인증까지 마친 본인이므로 새 비밀번호로 바로 로그인할 수 있어야 한다
+        keyValueService.deleteData(LOGIN_LOCK_PREFIX + email);
+        rateLimiter.reset(LOGIN_TRY_PREFIX + email);
     }
 
     /**
@@ -490,25 +540,50 @@ public class AuthService {
     /**
      * 로그인 시도 서비스
      *
+     * 트랜잭션을 걸지 않는다. 횟수·잠금 기록이 호출마다 바로 커밋돼야 동시에 보내도 제대로 세어지고, BCrypt 를 도는 동안 DB 연결을 쥐지 않는다.
+     * (걸면 기록이 커밋 전까지 다른 요청에 안 보여 횟수가 덮어써지고, 실패 응답과 함께 롤백되기도 한다)
+     *
      * @param dto 로그인 정보
      * @param res 응답 헤더
+     * @param clientIp 요청 IP (시도 횟수 제한용)
      */
-    @Transactional
     public LoginResDto tryLogin(
             LoginReqDto dto,
-            HttpServletResponse res
+            HttpServletResponse res,
+            String clientIp
     ) {
         String email = normalizeEmail(dto.getEmail());
 
-        // 1. 해당 유저부터 존재하는지
-        User user = userRepository.findByEmail(email).orElseThrow(
-                () -> new CustomException(ErrorCode.USER_NOT_FOUND)
-        );
-
-        // 2. 비밀번호 확인
-        if(!passwordEncoder.matches(dto.getPassword(), user.getPassword())){
-            throw new CustomException(ErrorCode.INCORRECT_PASSWORD);
+        // 0. 시도 횟수 제한 — 비밀번호 검사(BCrypt, CPU 를 많이 쓴다) 전에 거절한다
+        if (rateLimiter.count(LOGIN_IP_PREFIX + clientIp, LOGIN_LOCK_MS) >= MAX_LOGIN_FAILS_PER_IP) {
+            throw new CustomException(ErrorCode.TOO_MANY_REQUESTS);
         }
+        if (keyValueService.getData(LOGIN_LOCK_PREFIX + email) != null) {
+            throw new CustomException(ErrorCode.LOGIN_LOCKED);
+        }
+        // 확인하기 전에 이번 시도를 먼저 센다. 동시에 여러 번 보내도 5번째 뒤에는 모두 잠금으로 거절된다.
+        int tries = rateLimiter.increment(LOGIN_TRY_PREFIX + email, LOGIN_LOCK_MS);
+        if (tries > MAX_LOGIN_TRIES) {
+            keyValueService.setDataExpire(LOGIN_LOCK_PREFIX + email, "1", LOGIN_LOCK_MS);
+            throw new CustomException(ErrorCode.LOGIN_LOCKED);
+        }
+
+        // 1. 해당 유저부터 존재하는지
+        User user = userRepository.findWithUnivByEmail(email).orElse(null);
+
+        // 2. 비밀번호 확인 (없는 이메일도 실패로 센다 — 있는 이메일만 잠기면 가입 여부가 드러난다)
+        if (user == null || !passwordEncoder.matches(dto.getPassword(), user.getPassword())) {
+            rateLimiter.increment(LOGIN_IP_PREFIX + clientIp, LOGIN_LOCK_MS);
+            if (tries >= MAX_LOGIN_TRIES) {
+                // 시도 횟수는 지우지 않는다. 지우면 이미 잠금 확인을 통과한 동시 요청이 1번부터 다시 세어져 검사에 또 들어간다.
+                // (횟수 기록은 처음 센 때부터 10분이면 사라지고, 잠금은 그 뒤에 걸어 더 늦게 풀리므로 잠금이 풀릴 때는 이미 처음부터다)
+                keyValueService.setDataExpire(LOGIN_LOCK_PREFIX + email, "1", LOGIN_LOCK_MS);
+            }
+            throw new CustomException(user == null ? ErrorCode.USER_NOT_FOUND : ErrorCode.INCORRECT_PASSWORD);
+        }
+
+        // 성공하면 이 이메일의 실패 횟수는 처음부터
+        rateLimiter.reset(LOGIN_TRY_PREFIX + email);
 
         // 기존 비밀번호를 기억해 로그인에 성공했다면, 이전에 요청했던 비밀번호 재설정 인증 상태(코드 발송/DONE)는 철회
         // (재설정을 요청했지만 실제로는 비밀번호를 기억해서 그냥 로그인한 케이스 방어)

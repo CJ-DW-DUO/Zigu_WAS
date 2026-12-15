@@ -15,6 +15,7 @@ import com.zigu.ziguwas.domains.user.service.AuthService;
 import com.zigu.ziguwas.exception.CustomException;
 import com.zigu.ziguwas.exception.ErrorCode;
 import com.zigu.ziguwas.security.CustomUserDetails;
+import com.zigu.ziguwas.security.ClientIp;
 import com.zigu.ziguwas.security.JwtUtil;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -48,8 +49,8 @@ public class AuthController implements AuthApi {
      * @return 이메일 전송 성공여부
      */
     @PostMapping("/email/send")
-    public ResponseEntity<?> emailCodeSend(@Valid @RequestBody EmailReqDto dto) {
-        authService.emailCodeSend(dto);
+    public ResponseEntity<?> emailCodeSend(@Valid @RequestBody EmailReqDto dto, HttpServletRequest request) {
+        authService.emailCodeSend(dto, ClientIp.of(request));
         return ResponseEntity.ok().build();
     }
 
@@ -105,9 +106,10 @@ public class AuthController implements AuthApi {
     @PostMapping("/login")
     public ResponseEntity<?> login(
             @Valid @RequestBody LoginReqDto dto,
-            HttpServletResponse res
+            HttpServletResponse res,
+            HttpServletRequest request
     ){
-        return ResponseEntity.ok().body(authService.tryLogin(dto, res));
+        return ResponseEntity.ok().body(authService.tryLogin(dto, res, ClientIp.of(request)));
     }
 
     /**
@@ -150,8 +152,8 @@ public class AuthController implements AuthApi {
      * @return 이메일 전송 성공여부
      */
     @PostMapping("/password/reset/email/send")
-    public ResponseEntity<?> passwordResetEmailSend(@Valid @RequestBody EmailReqDto dto) {
-        authService.passwordResetEmailSend(dto);
+    public ResponseEntity<?> passwordResetEmailSend(@Valid @RequestBody EmailReqDto dto, HttpServletRequest request) {
+        authService.passwordResetEmailSend(dto, ClientIp.of(request));
         return ResponseEntity.ok().build();
     }
 

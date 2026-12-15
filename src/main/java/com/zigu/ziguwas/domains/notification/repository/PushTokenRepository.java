@@ -12,6 +12,9 @@ public interface PushTokenRepository extends JpaRepository<PushToken, Long> {
 
     List<PushToken> findAllByUserId(Long userId);
 
+    // 오래 등록된 순서 (사용자당 상한을 넘을 때 앞에서부터 지운다)
+    List<PushToken> findAllByUserIdOrderByIdAsc(Long userId);
+
     void deleteByTokenAndUserId(String token, Long userId);
 
     void deleteByToken(String token);

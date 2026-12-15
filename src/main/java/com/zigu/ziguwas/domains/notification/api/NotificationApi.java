@@ -239,6 +239,10 @@ public interface NotificationApi {
             @ApiResponse(responseCode = "404", description = "사용자를 찾을 수 없음",
                     content = @Content(mediaType = "application/json", examples = {
                             @ExampleObject(value = "{\"status\": 404, \"message\": \"사용자를 찾을 수 없습니다.\"}")
+                    })),
+            @ApiResponse(responseCode = "429", description = "등록 호출이 사용자당 1시간 20번 초과 (기기당 토큰은 최대 5개, 넘으면 가장 오래된 것이 지워짐)",
+                    content = @Content(mediaType = "application/json", examples = {
+                            @ExampleObject(value = "{\"status\": 429, \"message\": \"요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.\", \"code\": \"TOO_MANY_REQUESTS\"}")
                     }))
     })
     ResponseEntity<?> registerPushToken(

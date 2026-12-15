@@ -7,34 +7,86 @@ import com.zigu.ziguwas.domains.user.entity.User;
 import com.zigu.ziguwas.domains.user.repository.UserRepository;
 import com.zigu.ziguwas.exception.CustomException;
 import com.zigu.ziguwas.exception.ErrorCode;
+import com.zigu.ziguwas.kv.RateLimiter;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionOperations;
 
+import java.util.List;
+
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class PushTokenService {
 
+    // 사용자당 등록할 수 있는 기기(토큰) 수. 넘으면 가장 오래된 것부터 지운다.
+    static final int MAX_TOKENS_PER_USER = 5;
+    // 등록 호출은 사용자당 1시간에 20번까지 (다른 사람의 토큰을 찍어서 넣어 보는 시도를 막는다)
+    private static final String REGISTER_PREFIX = "PUSHREG:";
+    private static final int MAX_REGISTER_PER_HOUR = 20;
+    private static final long REGISTER_WINDOW_MS = 60 * 60 * 1000L;
+
     private final PushTokenRepository pushTokenRepository;
     private final UserRepository userRepository;
+    private final RateLimiter rateLimiter;
+    private final TransactionOperations transactionOperations;
 
     /**
      * 푸시 토큰을 등록합니다.
      * 이미 등록된 토큰이면(같은 기기 재로그인 등) 새로 만들지 않고 소유자/플랫폼만 갱신합니다.
+     * 다른 사용자가 쓰던 토큰이면 그 사용자에게서 떼어 오고(공용 기기에서 다른 계정으로 로그인한 경우) 누구에게서 누구로 넘어갔는지 로그를 남깁니다.
+     * 한 사용자가 가질 수 있는 토큰은 {@value #MAX_TOKENS_PER_USER}개이고, 넘으면 가장 오래된 것부터 지웁니다.
      *
      * @param userId 로그인 사용자 ID
      * @param dto 등록할 토큰 정보
      */
-    @Transactional
     public void register(Long userId, PushTokenRegisterReqDto dto) {
+        // 횟수 세기는 트랜잭션 밖에서 먼저 한다. 안에서 하면 기록이 커밋 전까지 다른 요청에 안 보여 동시 요청이 덮어쓰고, 예외로 롤백되면 횟수도 사라진다.
+        if (!rateLimiter.tryAcquire(REGISTER_PREFIX + userId, MAX_REGISTER_PER_HOUR, REGISTER_WINDOW_MS)) {
+            throw new CustomException(ErrorCode.TOO_MANY_REQUESTS);
+        }
+
+        transactionOperations.executeWithoutResult(status -> saveToken(userId, dto));
+    }
+
+    private void saveToken(Long userId, PushTokenRegisterReqDto dto) {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new CustomException(ErrorCode.USER_NOT_FOUND));
 
         pushTokenRepository.findByToken(dto.getToken())
                 .ifPresentOrElse(
-                        existing -> existing.reassign(user, dto.getPlatform()),
+                        existing -> {
+                            Long previousOwnerId = existing.getUser().getId();
+                            if (!previousOwnerId.equals(userId)) {
+                                log.info("푸시 토큰 소유자 변경. from={} to={} tokenId={}", previousOwnerId, userId, existing.getId());
+                            }
+                            existing.reassign(user, dto.getPlatform());
+                        },
                         () -> pushTokenRepository.save(PushToken.create(user, dto.getToken(), dto.getPlatform()))
                 );
+
+        trimOldTokens(userId, dto.getToken());
+    }
+
+    /**
+     * 사용자의 토큰이 상한을 넘으면 방금 등록한 것을 빼고 가장 오래된 것부터 지웁니다.
+     * ponytail: 동시에 등록하면 잠깐 상한을 넘을 수 있고 다음 등록 때 정리된다. 엄격히 막으려면 사용자 행을 잠근다.
+     */
+    private void trimOldTokens(Long userId, String justRegistered) {
+        List<PushToken> tokens = pushTokenRepository.findAllByUserIdOrderByIdAsc(userId);
+        int excess = tokens.size() - MAX_TOKENS_PER_USER;
+
+        for (PushToken token : tokens) {
+            if (excess <= 0) {
+                break;
+            }
+            if (!token.getToken().equals(justRegistered)) {
+                pushTokenRepository.delete(token);
+                excess--;
+            }
+        }
     }
 
     /**
