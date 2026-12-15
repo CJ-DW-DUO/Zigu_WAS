@@ -42,7 +42,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/** A-05 — 인증 메일 발송(IP 별 1시간 10통·서버 전체 하루 300통)과 로그인(이메일별 5번 잠금·IP 별 30번) 제한. kv 는 메모리 맵으로 흉내 낸다. */
+/** A-05 — 인증 메일 발송(IP 별 1시간 30통·서버 전체 하루 300통)과 로그인(이메일별 5번 잠금·IP 별 틀린 시도 10분 50번) 제한. kv 는 메모리 맵으로 흉내 낸다. */
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
 class AuthRateLimitTest {
@@ -64,7 +64,7 @@ class AuthRateLimitTest {
         when(universityRepository.existsByUnivEmail("snu.ac.kr")).thenReturn(true);
         user = User.builder().id(1L).email("a@snu.ac.kr").nickname("a").password("enc")
                 .univ(new University(1L, "서울대학교", "snu.ac.kr")).build();
-        when(userRepository.findByEmail("a@snu.ac.kr")).thenReturn(Optional.of(user));
+        when(userRepository.findWithUnivByEmail("a@snu.ac.kr")).thenReturn(Optional.of(user));
         when(userRepository.existsByEmail("a@snu.ac.kr")).thenReturn(true);
         when(jwtUtil.createAccessToken(anyString())).thenReturn("access");
         when(jwtUtil.createRefreshToken(anyString())).thenReturn("refresh");
@@ -89,30 +89,30 @@ class AuthRateLimitTest {
     // ---------- 인증 메일 발송 ----------
 
     @Test
-    void 같은_IP_는_1시간에_10통까지_11번째는_429() throws Exception {
+    void 같은_IP_는_1시간에_30통까지_31번째는_429() throws Exception {
         // 회원가입 인증 메일은 가입 안 된 주소여야 한다
         when(userRepository.existsByEmail(anyString())).thenReturn(false);
-        for (int i = 0; i < 10; i++) {
+        for (int i = 0; i < 30; i++) {
             authService.emailCodeSend(emailDto("u" + i + "@snu.ac.kr"), "203.0.113.7");
         }
 
         CustomException e = assertThrows(CustomException.class,
-                () -> authService.emailCodeSend(emailDto("u10@snu.ac.kr"), "203.0.113.7"));
+                () -> authService.emailCodeSend(emailDto("u30@snu.ac.kr"), "203.0.113.7"));
 
         assertEquals(ErrorCode.TOO_MANY_REQUESTS, e.getErrorCode());
         assertEquals(429, e.getErrorCode().getStatus());
-        verify(mailSender, times(10)).send(any(SimpleMailMessage.class));
+        verify(mailSender, times(30)).send(any(SimpleMailMessage.class));
 
         // 메일이 안 나간 요청의 재발송 대기는 풀려 있다(한도가 풀리면 바로 다시 요청할 수 있다)
-        assertNull(keyValueService.getData("VERIFYCOOL:u10@snu.ac.kr"));
+        assertNull(keyValueService.getData("VERIFYCOOL:u30@snu.ac.kr"));
 
         // 다른 IP 는 영향 없다
-        assertDoesNotThrow(() -> authService.emailCodeSend(emailDto("u10@snu.ac.kr"), "203.0.113.8"));
+        assertDoesNotThrow(() -> authService.emailCodeSend(emailDto("u30@snu.ac.kr"), "203.0.113.8"));
     }
 
     @Test
     void 가입_인증과_비밀번호_재설정_메일은_같은_IP_한도를_나눠_쓴다() throws Exception {
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < 15; i++) {
             when(userRepository.existsByEmail("n" + i + "@snu.ac.kr")).thenReturn(false);
             when(userRepository.existsByEmail("r" + i + "@snu.ac.kr")).thenReturn(true);
             authService.emailCodeSend(emailDto("n" + i + "@snu.ac.kr"), "203.0.113.7");
@@ -121,7 +121,7 @@ class AuthRateLimitTest {
 
         assertEquals(ErrorCode.TOO_MANY_REQUESTS,
                 errorOf(() -> authService.passwordResetEmailSend(emailDto("a@snu.ac.kr"), "203.0.113.7")));
-        verify(mailSender, times(10)).send(any(SimpleMailMessage.class));
+        verify(mailSender, times(30)).send(any(SimpleMailMessage.class));
     }
 
     @Test
@@ -186,15 +186,26 @@ class AuthRateLimitTest {
     }
 
     @Test
-    void 같은_IP_가_10분에_30번을_넘으면_429_TOO_MANY_REQUESTS() throws Exception {
-        when(passwordEncoder.matches(anyString(), anyString())).thenReturn(true);
-        // 성공 로그인이라 이메일 잠금과 무관하게 IP 한도만 본다
-        for (int i = 0; i < 30; i++) {
-            tryLogin("a@snu.ac.kr", "203.0.113.7");
+    void 같은_IP_에서_틀린_시도가_10분에_50번이면_429_TOO_MANY_REQUESTS() throws Exception {
+        when(passwordEncoder.matches(anyString(), anyString())).thenReturn(false);
+        // 이메일마다 잠기지 않게 서로 다른(없는) 이메일로 50번 틀린다
+        for (int i = 0; i < 50; i++) {
+            String email = "g" + i + "@snu.ac.kr";
+            assertEquals(ErrorCode.USER_NOT_FOUND, errorOf(() -> tryLogin(email, "203.0.113.7")));
         }
 
         assertEquals(ErrorCode.TOO_MANY_REQUESTS, errorOf(() -> tryLogin("a@snu.ac.kr", "203.0.113.7")));
-        assertDoesNotThrow(() -> tryLogin("a@snu.ac.kr", "203.0.113.8"));
+        // 다른 IP 는 영향 없다
+        assertEquals(ErrorCode.INCORRECT_PASSWORD, errorOf(() -> tryLogin("a@snu.ac.kr", "203.0.113.8")));
+    }
+
+    @Test
+    void 성공한_로그인은_IP_한도에_세지_않는다() throws Exception {
+        when(passwordEncoder.matches(anyString(), anyString())).thenReturn(true);
+
+        for (int i = 0; i < 120; i++) {
+            tryLogin("a@snu.ac.kr", "203.0.113.7");
+        }
     }
 
     @Test

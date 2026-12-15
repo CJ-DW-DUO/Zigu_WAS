@@ -12,6 +12,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionOperations;
 
 import java.util.List;
 
@@ -30,6 +31,7 @@ public class PushTokenService {
     private final PushTokenRepository pushTokenRepository;
     private final UserRepository userRepository;
     private final RateLimiter rateLimiter;
+    private final TransactionOperations transactionOperations;
 
     /**
      * 푸시 토큰을 등록합니다.
@@ -40,12 +42,16 @@ public class PushTokenService {
      * @param userId 로그인 사용자 ID
      * @param dto 등록할 토큰 정보
      */
-    @Transactional
     public void register(Long userId, PushTokenRegisterReqDto dto) {
+        // 횟수 세기는 트랜잭션 밖에서 먼저 한다. 안에서 하면 기록이 커밋 전까지 다른 요청에 안 보여 동시 요청이 덮어쓰고, 예외로 롤백되면 횟수도 사라진다.
         if (!rateLimiter.tryAcquire(REGISTER_PREFIX + userId, MAX_REGISTER_PER_HOUR, REGISTER_WINDOW_MS)) {
             throw new CustomException(ErrorCode.TOO_MANY_REQUESTS);
         }
 
+        transactionOperations.executeWithoutResult(status -> saveToken(userId, dto));
+    }
+
+    private void saveToken(Long userId, PushTokenRegisterReqDto dto) {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new CustomException(ErrorCode.USER_NOT_FOUND));
 

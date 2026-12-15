@@ -7,6 +7,8 @@ import java.util.concurrent.ConcurrentHashMap;
 public class MemoryKv extends KeyValueService {
 
     public final Map<String, String> map = new ConcurrentHashMap<>();
+    public final java.util.concurrent.atomic.AtomicInteger gets = new java.util.concurrent.atomic.AtomicInteger();
+    public volatile long lastDuration;
 
     public MemoryKv() {
         super(null);
@@ -14,11 +16,13 @@ public class MemoryKv extends KeyValueService {
 
     @Override
     public void setDataExpire(String key, String value, long duration) {
+        lastDuration = duration;
         map.put(key, value);
     }
 
     @Override
     public String getData(String key) {
+        gets.incrementAndGet();
         return map.get(key);
     }
 

@@ -43,9 +43,11 @@ public interface AuthApi {
                     content = @Content(mediaType = "application/json", examples = {
                             @ExampleObject(value = "{\"status\": 409, \"message\": \"이미 존재하는 이메일입니다.\"}")
                     })),
-            @ApiResponse(responseCode = "429", description = "같은 이메일로 1분 안에 다시 요청",
+            @ApiResponse(responseCode = "429", description = "같은 이메일로 1분 안에 다시 요청 / 같은 IP 에서 1시간 30통 초과 / 서버 전체 하루 300통 소진",
                     content = @Content(mediaType = "application/json", examples = {
-                            @ExampleObject(value = "{\"status\": 429, \"message\": \"인증번호는 1분 뒤에 다시 요청할 수 있습니다.\", \"code\": \"VERIFY_CODE_RESEND_TOO_SOON\"}")
+                            @ExampleObject(name = "재발송 대기", value = "{\"status\": 429, \"message\": \"인증번호는 1분 뒤에 다시 요청할 수 있습니다.\", \"code\": \"VERIFY_CODE_RESEND_TOO_SOON\"}"),
+                            @ExampleObject(name = "IP 별 발송 한도", value = "{\"status\": 429, \"message\": \"요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.\", \"code\": \"TOO_MANY_REQUESTS\"}"),
+                            @ExampleObject(name = "하루 전체 발송 한도", value = "{\"status\": 429, \"message\": \"오늘 보낼 수 있는 인증 메일이 모두 소진되었습니다. 내일 다시 시도해 주세요.\", \"code\": \"EMAIL_DAILY_LIMIT_EXCEEDED\"}")
                     }))
     })
     ResponseEntity<?> emailCodeSend(@Valid @RequestBody EmailReqDto dto, HttpServletRequest request);
@@ -116,6 +118,11 @@ public interface AuthApi {
             @ApiResponse(responseCode = "404", description = "존재하지 않는 사용자",
                     content = @Content(mediaType = "application/json", examples = {
                             @ExampleObject(value = "{\"status\": 404, \"message\": \"해당 사용자를 찾을 수 없습니다.\"}")
+                    })),
+            @ApiResponse(responseCode = "429", description = "이메일별 5번 실패로 10분 잠김 / 같은 IP 에서 틀린 시도가 10분에 50번 초과. 잠긴 동안은 비밀번호가 맞아도 429",
+                    content = @Content(mediaType = "application/json", examples = {
+                            @ExampleObject(name = "이메일 잠금", value = "{\"status\": 429, \"message\": \"로그인에 너무 많이 실패해 10분간 잠겼습니다. 잠시 후 다시 시도해 주세요.\", \"code\": \"LOGIN_LOCKED\"}"),
+                            @ExampleObject(name = "IP 별 실패 한도", value = "{\"status\": 429, \"message\": \"요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.\", \"code\": \"TOO_MANY_REQUESTS\"}")
                     }))
     })
     ResponseEntity<?> login(@Valid @RequestBody LoginReqDto dto, HttpServletResponse res, HttpServletRequest request);
@@ -175,9 +182,11 @@ public interface AuthApi {
                     content = @Content(mediaType = "application/json", examples = {
                             @ExampleObject(value = "{\"status\": 404, \"message\": \"사용자를 찾을 수 없습니다.\"}")
                     })),
-            @ApiResponse(responseCode = "429", description = "같은 이메일로 1분 안에 다시 요청",
+            @ApiResponse(responseCode = "429", description = "같은 이메일로 1분 안에 다시 요청 / 같은 IP 에서 1시간 30통 초과 / 서버 전체 하루 300통 소진",
                     content = @Content(mediaType = "application/json", examples = {
-                            @ExampleObject(value = "{\"status\": 429, \"message\": \"인증번호는 1분 뒤에 다시 요청할 수 있습니다.\", \"code\": \"VERIFY_CODE_RESEND_TOO_SOON\"}")
+                            @ExampleObject(name = "재발송 대기", value = "{\"status\": 429, \"message\": \"인증번호는 1분 뒤에 다시 요청할 수 있습니다.\", \"code\": \"VERIFY_CODE_RESEND_TOO_SOON\"}"),
+                            @ExampleObject(name = "IP 별 발송 한도", value = "{\"status\": 429, \"message\": \"요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.\", \"code\": \"TOO_MANY_REQUESTS\"}"),
+                            @ExampleObject(name = "하루 전체 발송 한도", value = "{\"status\": 429, \"message\": \"오늘 보낼 수 있는 인증 메일이 모두 소진되었습니다. 내일 다시 시도해 주세요.\", \"code\": \"EMAIL_DAILY_LIMIT_EXCEEDED\"}")
                     }))
     })
     ResponseEntity<?> passwordResetEmailSend(@Valid @RequestBody EmailReqDto dto, HttpServletRequest request);

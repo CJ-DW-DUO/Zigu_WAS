@@ -24,6 +24,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
+import org.springframework.transaction.support.TransactionOperations;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -46,7 +47,7 @@ class PushTokenLimitTest {
     PushTokenRepository tokens = mock(PushTokenRepository.class);
     UserRepository users = mock(UserRepository.class);
     MemoryKv kv = new MemoryKv();
-    PushTokenService service = new PushTokenService(tokens, users, new RateLimiter(kv));
+    PushTokenService service = new PushTokenService(tokens, users, new RateLimiter(kv), TransactionOperations.withoutTransaction());
 
     User me = User.builder().id(1L).email("me@t.ac.kr").build();
     User other = User.builder().id(2L).email("other@t.ac.kr").build();

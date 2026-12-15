@@ -72,4 +72,30 @@ class RateLimiterTest {
         }
         assertEquals(10, passed.get());
     }
+
+    // 만료 직전에 읽혀도 방금 쓴 기록의 남은 시간이 0 이하가 되지 않는다(곧바로 사라지지 않는다).
+    @Test
+    void 창_경계에서도_남은_시간은_항상_양수() {
+        for (long age : new long[]{0, 59_000, 59_990, 59_999, 60_000, 61_000}) {
+            kv.map.put("k", "1:" + (System.currentTimeMillis() - age));
+            limiter.increment("k", 60_000);
+            assertTrue(kv.lastDuration > 0 && kv.lastDuration <= 60_000, "age=" + age + " duration=" + kv.lastDuration);
+        }
+    }
+
+    @Test
+    void tryAcquire_는_조회를_한_번만_한다() {
+        limiter.tryAcquire("k", 3, 60_000);
+        assertEquals(1, kv.gets.get());
+    }
+
+    @Test
+    void count_는_올리지_않고_읽기만_한다() {
+        limiter.increment("k", 60_000);
+        limiter.increment("k", 60_000);
+
+        assertEquals(2, limiter.count("k", 60_000));
+        assertEquals(2, limiter.count("k", 60_000));
+        assertEquals(0, limiter.count("none", 60_000));
+    }
 }

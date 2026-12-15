@@ -70,21 +70,21 @@ public class AuthService {
     private static final int MAX_VERIFY_FAILURES = 5;
     private static final long VERIFY_FAIL_WINDOW_MS = 60 * 1000L;
 
-    // 인증 메일 발송 상한: 요청 IP 별 1시간 10통, 서버 전체 하루 300통(Gmail 하루 한도 아래)
+    // 인증 메일 발송 상한: 요청 IP 별 1시간 30통, 서버 전체 하루 300통(Gmail 하루 한도 아래)
     private static final String MAIL_IP_PREFIX = "MAILIP:";
     private static final String MAIL_DAY_KEY = "MAILDAY";
-    private static final int MAX_MAIL_PER_IP = 10;
+    private static final int MAX_MAIL_PER_IP = 30;
     private static final long MAIL_IP_WINDOW_MS = 60 * 60 * 1000L;
     private static final int MAX_MAIL_PER_DAY = 300;
     private static final long MAIL_DAY_WINDOW_MS = 24 * 60 * 60 * 1000L;
 
-    // 로그인 제한: 이메일별로 10분 안에 5번 시도하면 10분 잠그고, IP 별로는 10분에 30번까지만 받는다.
+    // 로그인 제한: 이메일별로 10분 안에 5번 시도하면 10분 잠그고, IP 별로는 틀린 시도가 10분에 50번이 되면 막는다(성공한 로그인은 세지 않는다 — 학교 공용 IP 배려).
     private static final String LOGIN_TRY_PREFIX = "LOGINTRY:";
     private static final String LOGIN_LOCK_PREFIX = "LOGINLOCK:";
     private static final String LOGIN_IP_PREFIX = "LOGINIP:";
     private static final int MAX_LOGIN_TRIES = 5;
     private static final long LOGIN_LOCK_MS = 10 * 60 * 1000L;
-    private static final int MAX_LOGIN_PER_IP = 30;
+    private static final int MAX_LOGIN_FAILS_PER_IP = 50;
 
     // 같은 이메일의 인증번호 발송·확인을 한 번에 하나씩만 처리하기 위한 잠금 개수.
     // 이메일마다 잠금을 만들면 아무 이메일이나 보내서 메모리를 늘릴 수 있어, 고정된 개수의 잠금을 이메일 해시로 나눠 쓴다.
@@ -521,13 +521,13 @@ public class AuthService {
     /**
      * 로그인 시도 서비스
      *
-     * CustomException 으로 끝나도 롤백하지 않는다. 시도 횟수·잠금 기록이 실패 응답과 함께 사라지면 제한이 걸리지 않는다.
+     * 트랜잭션을 걸지 않는다. 횟수·잠금 기록이 호출마다 바로 커밋돼야 동시에 보내도 제대로 세어지고, BCrypt 를 도는 동안 DB 연결을 쥐지 않는다.
+     * (걸면 기록이 커밋 전까지 다른 요청에 안 보여 횟수가 덮어써지고, 실패 응답과 함께 롤백되기도 한다)
      *
      * @param dto 로그인 정보
      * @param res 응답 헤더
      * @param clientIp 요청 IP (시도 횟수 제한용)
      */
-    @Transactional(noRollbackFor = CustomException.class)
     public LoginResDto tryLogin(
             LoginReqDto dto,
             HttpServletResponse res,
@@ -536,7 +536,7 @@ public class AuthService {
         String email = normalizeEmail(dto.getEmail());
 
         // 0. 시도 횟수 제한 — 비밀번호 검사(BCrypt, CPU 를 많이 쓴다) 전에 거절한다
-        if (!rateLimiter.tryAcquire(LOGIN_IP_PREFIX + clientIp, MAX_LOGIN_PER_IP, LOGIN_LOCK_MS)) {
+        if (rateLimiter.count(LOGIN_IP_PREFIX + clientIp, LOGIN_LOCK_MS) >= MAX_LOGIN_FAILS_PER_IP) {
             throw new CustomException(ErrorCode.TOO_MANY_REQUESTS);
         }
         if (keyValueService.getData(LOGIN_LOCK_PREFIX + email) != null) {
@@ -550,13 +550,15 @@ public class AuthService {
         }
 
         // 1. 해당 유저부터 존재하는지
-        User user = userRepository.findByEmail(email).orElse(null);
+        User user = userRepository.findWithUnivByEmail(email).orElse(null);
 
         // 2. 비밀번호 확인 (없는 이메일도 실패로 센다 — 있는 이메일만 잠기면 가입 여부가 드러난다)
         if (user == null || !passwordEncoder.matches(dto.getPassword(), user.getPassword())) {
+            rateLimiter.increment(LOGIN_IP_PREFIX + clientIp, LOGIN_LOCK_MS);
             if (tries >= MAX_LOGIN_TRIES) {
+                // 시도 횟수는 지우지 않는다. 지우면 이미 잠금 확인을 통과한 동시 요청이 1번부터 다시 세어져 검사에 또 들어간다.
+                // (횟수 기록은 처음 센 때부터 10분이면 사라지고, 잠금은 그 뒤에 걸어 더 늦게 풀리므로 잠금이 풀릴 때는 이미 처음부터다)
                 keyValueService.setDataExpire(LOGIN_LOCK_PREFIX + email, "1", LOGIN_LOCK_MS);
-                rateLimiter.reset(LOGIN_TRY_PREFIX + email);
             }
             throw new CustomException(user == null ? ErrorCode.USER_NOT_FOUND : ErrorCode.INCORRECT_PASSWORD);
         }

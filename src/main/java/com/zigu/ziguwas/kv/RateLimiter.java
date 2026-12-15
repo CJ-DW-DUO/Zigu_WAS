@@ -36,10 +36,12 @@ public class RateLimiter {
      */
     public boolean tryAcquire(String key, int limit, long windowMs) {
         synchronized (lockFor(key)) {
-            if (read(key, windowMs)[0] >= limit) {
+            long now = System.currentTimeMillis();
+            long[] state = read(key, windowMs, now);
+            if (state[0] >= limit) {
                 return false;
             }
-            increment(key, windowMs);
+            write(key, state, windowMs, now);
             return true;
         }
     }
@@ -49,25 +51,29 @@ public class RateLimiter {
      */
     public int increment(String key, long windowMs) {
         synchronized (lockFor(key)) {
-            long[] state = read(key, windowMs);
-            int count = (int) state[0] + 1;
-            long startedAt = state[1];
-
-            keyValueService.setDataExpire(key, count + ":" + startedAt, windowMs - (System.currentTimeMillis() - startedAt));
-            return count;
+            long now = System.currentTimeMillis();
+            return write(key, read(key, windowMs, now), windowMs, now);
         }
     }
 
+    /**
+     * 지금 창의 횟수 (올리지 않고 읽기만 한다)
+     */
+    public int count(String key, long windowMs) {
+        return (int) read(key, windowMs, System.currentTimeMillis())[0];
+    }
+
     public void reset(String key) {
-        keyValueService.deleteData(key);
+        synchronized (lockFor(key)) {
+            keyValueService.deleteData(key);
+        }
     }
 
     /**
-     * 지금 창의 {횟수, 시작 시각(ms)}. 기록이 없거나 창이 이미 끝났으면(만료 직전에 읽힌 경우) {0, 지금}
+     * 지금 창의 {횟수, 시작 시각(ms)}. 기록이 없거나 창이 이미 끝났으면(만료 직전에 읽힌 경우) {0, now}
      */
-    private long[] read(String key, long windowMs) {
+    private long[] read(String key, long windowMs, long now) {
         String record = keyValueService.getData(key);
-        long now = System.currentTimeMillis();
 
         if (record != null) {
             String[] parts = record.split(":");
@@ -77,5 +83,12 @@ public class RateLimiter {
             }
         }
         return new long[]{0, now};
+    }
+
+    // read 와 같은 now 로 남은 시간을 재므로 방금 쓴 기록이 곧바로 만료되는 일(남은 시간 0 이하)이 없다.
+    private int write(String key, long[] state, long windowMs, long now) {
+        int count = (int) state[0] + 1;
+        keyValueService.setDataExpire(key, count + ":" + state[1], windowMs - (now - state[1]));
+        return count;
     }
 }

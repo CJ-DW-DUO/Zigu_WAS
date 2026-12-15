@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 /** X-Forwarded-For 는 소켓 주소가 서버 안쪽(루프백·사설망)일 때만 믿는다. 밖에서 직접 보낸 헤더로 IP 를 위조하지 못해야 한다. */
 class ClientIpTest {
@@ -31,6 +32,12 @@ class ClientIpTest {
     @Test
     void 밖에서_온_요청의_XFF_는_무시하고_소켓_주소를_쓴다() {
         assertEquals("198.51.100.9", ClientIp.of(request("198.51.100.9", "1.2.3.4")));
+    }
+
+    @Test
+    void 소켓_주소가_없거나_비면_XFF_를_믿지_않는다() {
+        assertNull(ClientIp.of(request(null, "1.2.3.4")));
+        assertEquals("", ClientIp.of(request("", "1.2.3.4")));
     }
 
     @Test

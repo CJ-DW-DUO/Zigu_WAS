@@ -36,9 +36,10 @@ public class NotificationService {
      *
      * @param event 알림 생성 이벤트
      */
-    // 일부러 @Transactional 을 걸지 않는다. 호출하는 AFTER_COMMIT 리스너는 이미 끝난 트랜잭션 위에서 돌아 거기에 참여하면 저장이 커밋되지 않고,
-    // 메서드 전체를 새 트랜잭션으로 감싸면 Expo 푸시 HTTP(연결 3초·읽기 5초)가 도는 동안 DB 연결을 쥔다(풀 5개).
+    // 일부러 @Transactional 을 걸지 않는다. 메서드 전체를 새 트랜잭션으로 감싸면 Expo 푸시 HTTP(연결 3초·읽기 5초)가 도는 동안 DB 연결을 쥔다(풀 5개).
     // 그래서 조회·저장은 repository 호출마다 짧은 트랜잭션으로 바로 커밋하고, 푸시는 그 커밋 뒤에 트랜잭션 밖에서 보낸다.
+    // 전제: 반드시 NotificationEventListener 의 @Async("notificationExecutor") 리스너(활성 트랜잭션이 없는 별도 스레드)에서만 호출한다.
+    // 동기 AFTER_COMMIT 리스너 같은, 이미 끝난 트랜잭션이 걸린 스레드에서 부르면 repository 저장이 그 트랜잭션에 참여해 커밋되지 않고 조용히 사라진다.
     public void createNotification(NotificationCreatedEvent event) {
 
         // 1. 해당 알림을 유저가 켰는지 확인

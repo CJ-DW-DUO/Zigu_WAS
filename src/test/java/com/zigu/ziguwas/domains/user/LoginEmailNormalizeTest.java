@@ -59,14 +59,14 @@ class LoginEmailNormalizeTest {
     void 대문자_이메일로_로그인해도_소문자로_조회하고_토큰도_소문자() throws Exception {
         User user = User.builder().id(1L).email("a@snu.ac.kr").nickname("a").password("enc")
                 .univ(new University(1L, "서울대학교", "snu.ac.kr")).build();
-        when(userRepository.findByEmail("a@snu.ac.kr")).thenReturn(Optional.of(user));
+        when(userRepository.findWithUnivByEmail("a@snu.ac.kr")).thenReturn(Optional.of(user));
         when(passwordEncoder.matches(anyString(), anyString())).thenReturn(true);
         when(jwtUtil.createAccessToken("a@snu.ac.kr")).thenReturn("access");
         when(jwtUtil.createRefreshToken("a@snu.ac.kr")).thenReturn("refresh");
 
         var res = authService.tryLogin(login("A@SNU.AC.KR"), new MockHttpServletResponse(), "1.1.1.1");
 
-        verify(userRepository).findByEmail("a@snu.ac.kr");
+        verify(userRepository).findWithUnivByEmail("a@snu.ac.kr");
         verify(keyValueService).deleteData("PWRESET:a@snu.ac.kr");
         verify(jwtUtil).createAccessToken("a@snu.ac.kr");
         assertEquals("access", res.getAccessToken());
@@ -74,7 +74,7 @@ class LoginEmailNormalizeTest {
 
     @Test
     void 없는_계정이면_기존처럼_USER_NOT_FOUND() throws Exception {
-        when(userRepository.findByEmail("none@snu.ac.kr")).thenReturn(Optional.empty());
+        when(userRepository.findWithUnivByEmail("none@snu.ac.kr")).thenReturn(Optional.empty());
 
         CustomException e = assertThrows(CustomException.class,
                 () -> authService.tryLogin(login("NONE@snu.ac.kr"), new MockHttpServletResponse(), "1.1.1.1"));
