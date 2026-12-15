@@ -50,6 +50,7 @@ public class TradeService {
 
     // 캘린더 조회 시 from/to를 안 주면 오늘부터 이 기간만큼 기본으로 펼쳐서 보여준다.
     private static final int DEFAULT_BLOCK_RANGE_WINDOW_DAYS = 90;
+    private static final int MAX_BLOCK_RANGE_DAYS = 366; // 대여 불가 기간 조회의 최대 길이
 
     // 약속 장소·취소 사유 직접 입력의 최대 길이 (칸 길이와 같다)
     private static final int MAX_PLACE_LENGTH = 100;
@@ -828,7 +829,8 @@ public class TradeService {
         LocalDate rangeFrom = (from != null) ? from : Kst.today();
         LocalDate rangeTo = (to != null) ? to : rangeFrom.plusDays(DEFAULT_BLOCK_RANGE_WINDOW_DAYS);
 
-        if (rangeTo.isBefore(rangeFrom)) {
+        // 조회 기간은 최대 366일. 기간이 길면 요일 차단을 하루씩 펼치느라 서버가 오래 붙잡힌다.
+        if (rangeTo.isBefore(rangeFrom) || ChronoUnit.DAYS.between(rangeFrom, rangeTo) > MAX_BLOCK_RANGE_DAYS) {
             throw new CustomException(ErrorCode.INVALID_DATE_RANGE);
         }
 
