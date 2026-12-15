@@ -22,11 +22,10 @@ public class CorsConfig {
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration configuration = new CorsConfiguration();
 
-        configuration.addAllowedOriginPattern("*"); // 테스트 용도: 모든 출처 허용
-//        configuration.addAllowedOriginPattern("http://localhost:*");
-//        configuration.addAllowedOriginPattern("http://localhost");
-//        configuration.addAllowedOriginPattern(webServerUrl + ":*");
-//        configuration.addAllowedOriginPattern(webServerUrl);
+        // 운영 도메인과 로컬 개발 출처만 허용 (모바일 앱은 Origin 헤더를 보내지 않아 CORS 와 무관)
+        configuration.addAllowedOriginPattern("https://ziguwas.duckdns.org");
+        configuration.addAllowedOriginPattern("http://localhost:*");
+        configuration.addAllowedOriginPattern("http://127.0.0.1:*");
 
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")); // 허용할 HTTP 메서드
         configuration.setAllowedHeaders(List.of("*"));

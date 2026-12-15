@@ -137,7 +137,7 @@ class VerifyCodeLimitTest {
         }
 
         assertDoesNotThrow(() -> authService.emailVerification(verifyDto("a@snu.ac.kr", "123456")));
-        assertEquals("DONE", redis.get("a@snu.ac.kr"));
+        assertEquals("DONE", redis.get("SIGNUPDONE:a@snu.ac.kr"));
         assertEquals(null, redis.get("VERIFYFAIL:a@snu.ac.kr"));
 
         // 다른 이메일은 영향 없음

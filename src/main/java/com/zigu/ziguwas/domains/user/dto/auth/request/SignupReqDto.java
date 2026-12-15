@@ -35,7 +35,7 @@ public class SignupReqDto {
     @Pattern(regexp = "^(?=.*[A-Za-z])(?=.*\\d)(?=.*[^A-Za-z0-9]).{8,16}$", message = "영문, 숫자, 특수문자 조합 8~16자로 입력해 주세요.")
     private String password;
 
-    @Schema(description = "프로필 이미지 URL", example = "https://s3.ap-northeast-2.amazonaws.com/bucket/profile.jpg")
+    @Schema(description = "무시됨 (호환을 위해 칸만 남김). 가입 때 보내도 저장하지 않으며, 프로필 사진은 가입 뒤 프로필 수정 API 로 올린다.", example = "https://s3.ap-northeast-2.amazonaws.com/bucket/profile.jpg")
     private String profileImageUrl;
 
     @Schema(description = "약관 동의 여부 (동의해야 가입 가능)", example = "true")

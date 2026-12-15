@@ -6,6 +6,7 @@ import com.amazonaws.services.s3.model.ObjectMetadata;
 import com.zigu.ziguwas.exception.CustomException;
 import com.zigu.ziguwas.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
@@ -16,7 +17,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class S3Service {
@@ -31,6 +34,10 @@ public class S3Service {
             "image/jpeg", "image/png", "image/webp", "image/heic", "image/heif", "image/gif");
     private static final Set<String> ALLOWED_EXTENSIONS = Set.of(
             "jpg", "jpeg", "png", "webp", "heic", "heif", "gif");
+
+    // 업로드 때 만드는 파일명 형식(UUID.확장자, createStoreFileName). 삭제 전에 이 형식인지 확인한다.
+    private static final Pattern STORE_FILE_NAME = Pattern.compile(
+            "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\.[A-Za-z0-9]{1,10}$");
 
     /**
      * 여러 장의 이미지를 한 번에 S3에 업로드합니다.
@@ -155,7 +162,17 @@ public class S3Service {
      * @throws CustomException 파일 삭제 중 오류가 발생할 경우 (ErrorCode.FAIL_DELETE_FILE)
      */
     public void deleteFile(String fileUrl) {
+        if (fileUrl == null) {
+            return;
+        }
         String fileName = extractFileName(fileUrl);
+
+        // 이 버킷에 우리가 올린 파일의 주소일 때만 지운다. 사용자가 넣은 임의의 URL 로 남의 파일·다른 버킷 파일을 지우지 못하게 한다.
+        if (!STORE_FILE_NAME.matcher(fileName).matches()
+                || !fileUrl.equals(amazonS3.getUrl(bucket, fileName).toString())) {
+            log.warn("S3 삭제를 건너뜀: 이 버킷의 업로드 파일 주소가 아닙니다. url={}", fileUrl);
+            return;
+        }
 
         try {
             amazonS3.deleteObject(new DeleteObjectRequest(bucket, fileName));
