@@ -8,6 +8,7 @@ import com.zigu.ziguwas.domains.user.service.AuthService;
 import com.zigu.ziguwas.exception.CustomException;
 import com.zigu.ziguwas.exception.ErrorCode;
 import com.zigu.ziguwas.kv.KeyValueService;
+import com.zigu.ziguwas.kv.RateLimiter;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -35,6 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
@@ -52,6 +54,7 @@ class VerifyCodeLimitTest {
     @Mock UniversityRepository universityRepository;
     @Mock JavaMailSender mailSender;
     @Mock KeyValueService keyValueService;
+    @Mock RateLimiter rateLimiter; // 발송 상한은 AuthRateLimitTest 에서 본다 — 여기서는 항상 통과
     @InjectMocks AuthService authService;
 
     Map<String, String> redis = new ConcurrentHashMap<>();
@@ -60,6 +63,7 @@ class VerifyCodeLimitTest {
 
     @BeforeEach
     void setUp() {
+        when(rateLimiter.tryAcquire(anyString(), anyInt(), anyLong())).thenReturn(true);
         when(keyValueService.getData(anyString())).thenAnswer(i -> {
             String key = i.getArgument(0);
             if (slowFailRead && key.startsWith("VERIFYFAIL:")) {
@@ -85,16 +89,16 @@ class VerifyCodeLimitTest {
     // 같은 이메일로 바로 다시 요청하면 429, 메일은 한 번만 나간다. 비밀번호 찾기도 같은 규칙(서로 별개로 센다).
     @Test
     void 재발송은_대기시간_안에는_거절() throws Exception {
-        authService.emailCodeSend(emailDto("a@snu.ac.kr"));
+        authService.emailCodeSend(emailDto("a@snu.ac.kr"), "1.1.1.1");
 
-        CustomException tooSoon = assertThrows(CustomException.class, () -> authService.emailCodeSend(emailDto("a@snu.ac.kr")));
+        CustomException tooSoon = assertThrows(CustomException.class, () -> authService.emailCodeSend(emailDto("a@snu.ac.kr"), "1.1.1.1"));
         assertEquals(ErrorCode.VERIFY_CODE_RESEND_TOO_SOON, tooSoon.getErrorCode());
         verify(mailSender, times(1)).send(any(SimpleMailMessage.class));
 
         // 비밀번호 찾기 대기는 회원가입과 따로 센다
         when(userRepository.existsByEmail("a@snu.ac.kr")).thenReturn(true);
-        assertDoesNotThrow(() -> authService.passwordResetEmailSend(emailDto("a@snu.ac.kr")));
-        CustomException tooSoonAgain = assertThrows(CustomException.class, () -> authService.passwordResetEmailSend(emailDto("a@snu.ac.kr")));
+        assertDoesNotThrow(() -> authService.passwordResetEmailSend(emailDto("a@snu.ac.kr"), "1.1.1.1"));
+        CustomException tooSoonAgain = assertThrows(CustomException.class, () -> authService.passwordResetEmailSend(emailDto("a@snu.ac.kr"), "1.1.1.1"));
         assertEquals(ErrorCode.VERIFY_CODE_RESEND_TOO_SOON, tooSoonAgain.getErrorCode());
     }
 
@@ -103,8 +107,8 @@ class VerifyCodeLimitTest {
     void 메일발송_실패하면_대기를_푼다() throws Exception {
         doThrow(new MailSendException("fail")).doNothing().when(mailSender).send(any(SimpleMailMessage.class));
 
-        assertThrows(MailSendException.class, () -> authService.emailCodeSend(emailDto("a@snu.ac.kr")));
-        assertDoesNotThrow(() -> authService.emailCodeSend(emailDto("a@snu.ac.kr")));
+        assertThrows(MailSendException.class, () -> authService.emailCodeSend(emailDto("a@snu.ac.kr"), "1.1.1.1"));
+        assertDoesNotThrow(() -> authService.emailCodeSend(emailDto("a@snu.ac.kr"), "1.1.1.1"));
     }
 
     // 다섯 번까지는 오답(400), 여섯 번째부터는 코드가 맞아도 429. 가입·비밀번호 찾기 모두.
@@ -149,9 +153,9 @@ class VerifyCodeLimitTest {
     // 대소문자·앞뒤 공백만 다른 주소도 같은 이메일로 본다: 같은 인증코드·재발송 대기·오답 기록을 쓴다. (변형 주소로 횟수 제한을 피할 수 없다)
     @Test
     void 대소문자와_공백만_다른_주소는_같은_이메일로_센다() throws Exception {
-        authService.emailCodeSend(emailDto("a@snu.ac.kr"));
+        authService.emailCodeSend(emailDto("a@snu.ac.kr"), "1.1.1.1");
 
-        CustomException tooSoon = assertThrows(CustomException.class, () -> authService.emailCodeSend(emailDto(" A@SNU.AC.KR ")));
+        CustomException tooSoon = assertThrows(CustomException.class, () -> authService.emailCodeSend(emailDto(" A@SNU.AC.KR "), "1.1.1.1"));
         assertEquals(ErrorCode.VERIFY_CODE_RESEND_TOO_SOON, tooSoon.getErrorCode());
         assertEquals(null, redis.get("A@SNU.AC.KR"));
 
@@ -213,7 +217,7 @@ class VerifyCodeLimitTest {
         for (int i = 0; i < 20; i++) {
             futures.add(pool.submit(() -> {
                 try {
-                    authService.emailCodeSend(emailDto("a@snu.ac.kr"));
+                    authService.emailCodeSend(emailDto("a@snu.ac.kr"), "1.1.1.1");
                     accepted.incrementAndGet();
                 } catch (CustomException ignored) {
                     // 대기 중이라 거절됨

@@ -9,8 +9,10 @@ import com.zigu.ziguwas.domains.user.service.AuthService;
 import com.zigu.ziguwas.exception.CustomException;
 import com.zigu.ziguwas.exception.ErrorCode;
 import com.zigu.ziguwas.kv.KeyValueService;
+import com.zigu.ziguwas.kv.RateLimiter;
 import com.zigu.ziguwas.security.JwtUtil;
 import com.zigu.ziguwas.security.TokenService;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -25,6 +27,8 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -37,12 +41,18 @@ class LoginEmailNormalizeTest {
     @Mock UserRepository userRepository;
     @Mock PasswordEncoder passwordEncoder;
     @Mock KeyValueService keyValueService;
+    @Mock RateLimiter rateLimiter; // 로그인 제한은 AuthRateLimitTest 에서 본다
     @Mock JwtUtil jwtUtil;
     @Mock TokenService tokenService;
     @InjectMocks AuthService authService;
 
     private LoginReqDto login(String email) throws Exception {
         return new ObjectMapper().readValue("{\"email\":\"" + email + "\",\"password\":\"Zigu123!@#\"}", LoginReqDto.class);
+    }
+
+    @BeforeEach
+    void setUp() {
+        when(rateLimiter.tryAcquire(anyString(), anyInt(), anyLong())).thenReturn(true);
     }
 
     @Test
@@ -54,7 +64,7 @@ class LoginEmailNormalizeTest {
         when(jwtUtil.createAccessToken("a@snu.ac.kr")).thenReturn("access");
         when(jwtUtil.createRefreshToken("a@snu.ac.kr")).thenReturn("refresh");
 
-        var res = authService.tryLogin(login("A@SNU.AC.KR"), new MockHttpServletResponse());
+        var res = authService.tryLogin(login("A@SNU.AC.KR"), new MockHttpServletResponse(), "1.1.1.1");
 
         verify(userRepository).findByEmail("a@snu.ac.kr");
         verify(keyValueService).deleteData("PWRESET:a@snu.ac.kr");
@@ -67,7 +77,7 @@ class LoginEmailNormalizeTest {
         when(userRepository.findByEmail("none@snu.ac.kr")).thenReturn(Optional.empty());
 
         CustomException e = assertThrows(CustomException.class,
-                () -> authService.tryLogin(login("NONE@snu.ac.kr"), new MockHttpServletResponse()));
+                () -> authService.tryLogin(login("NONE@snu.ac.kr"), new MockHttpServletResponse(), "1.1.1.1"));
 
         assertEquals(ErrorCode.USER_NOT_FOUND, e.getErrorCode());
     }

@@ -35,6 +35,11 @@ public enum ErrorCode {
     JWT_TOKEN_PARSING_ERROR(400, "토큰 만료 혹은 파싱 에러"),
     WITHDRAW_ACTIVE_TRADE_EXISTS(400, "진행중인 거래가 있습니다."),
 
+    // 요청 횟수 제한 관련
+    TOO_MANY_REQUESTS(429, "요청이 너무 많습니다. 잠시 후 다시 시도해 주세요."),
+    LOGIN_LOCKED(429, "로그인에 너무 많이 실패해 10분간 잠겼습니다. 잠시 후 다시 시도해 주세요."),
+    EMAIL_DAILY_LIMIT_EXCEEDED(429, "오늘 보낼 수 있는 인증 메일이 모두 소진되었습니다. 내일 다시 시도해 주세요."),
+
     // 대학 관련
     UNIVERSITY_NOT_FOUND(404, "해당 대학교는 존재하지 않습니다."),
     DIFFERENT_UNIVERSITY_ACCESS(403, "해당 대학에 대한 권한이 없습니다."),

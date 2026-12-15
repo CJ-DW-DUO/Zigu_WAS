@@ -48,7 +48,7 @@ public interface AuthApi {
                             @ExampleObject(value = "{\"status\": 429, \"message\": \"인증번호는 1분 뒤에 다시 요청할 수 있습니다.\", \"code\": \"VERIFY_CODE_RESEND_TOO_SOON\"}")
                     }))
     })
-    ResponseEntity<?> emailCodeSend(@Valid @RequestBody EmailReqDto dto);
+    ResponseEntity<?> emailCodeSend(@Valid @RequestBody EmailReqDto dto, HttpServletRequest request);
 
 
     @Operation(summary = "이메일 인증번호 확인", description = "사용자가 입력한 인증번호가 유효한지 확인합니다.")
@@ -118,7 +118,7 @@ public interface AuthApi {
                             @ExampleObject(value = "{\"status\": 404, \"message\": \"해당 사용자를 찾을 수 없습니다.\"}")
                     }))
     })
-    ResponseEntity<?> login(@Valid @RequestBody LoginReqDto dto, HttpServletResponse res);
+    ResponseEntity<?> login(@Valid @RequestBody LoginReqDto dto, HttpServletResponse res, HttpServletRequest request);
 
     @Operation(summary = "액세스 토큰 재발급", description = "쿠키에 담긴 리프레시 토큰을 검증하여 새로운 액세스 토큰과 리프레시 토큰을 재발급합니다.")
     @ApiResponses({
@@ -180,7 +180,7 @@ public interface AuthApi {
                             @ExampleObject(value = "{\"status\": 429, \"message\": \"인증번호는 1분 뒤에 다시 요청할 수 있습니다.\", \"code\": \"VERIFY_CODE_RESEND_TOO_SOON\"}")
                     }))
     })
-    ResponseEntity<?> passwordResetEmailSend(@Valid @RequestBody EmailReqDto dto);
+    ResponseEntity<?> passwordResetEmailSend(@Valid @RequestBody EmailReqDto dto, HttpServletRequest request);
 
     @Operation(summary = "비밀번호 재설정 인증번호 확인", description = "사용자가 입력한 인증번호가 유효한지 확인합니다. 성공 시 바로 새 비밀번호를 반영할 수 있는 상태가 됩니다.")
     @ApiResponses({
