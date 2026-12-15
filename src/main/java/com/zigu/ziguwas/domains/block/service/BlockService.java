@@ -28,7 +28,7 @@ public class BlockService {
      * @param blockedId 차단 대상 사용자의 식별자
      * @throws CustomException
      * - SELF_BLOCK_NOT_ALLOWED: 자기 자신을 차단하려는 경우
-     * - USER_NOT_FOUND: 차단 대상 사용자가 존재하지 않는 경우
+     * - USER_NOT_FOUND: 차단 대상 사용자가 존재하지 않거나 다른 대학 사용자인 경우 (존재 여부를 숨기려고 같은 응답)
      * - ALREADY_BLOCKED_USER: 이미 차단한 사용자인 경우
      */
     @Transactional
@@ -43,6 +43,11 @@ public class BlockService {
 
         User blocked = userRepository.findById(blockedId)
                 .orElseThrow(() -> new CustomException(ErrorCode.USER_NOT_FOUND));
+
+        // 다른 대학 사용자는 차단할 수 없다. 차단 목록으로 다른 대학 사람의 이름·사진을 모으는 것을 막는다.
+        if (!blocker.getUniv().getUnivId().equals(blocked.getUniv().getUnivId())) {
+            throw new CustomException(ErrorCode.USER_NOT_FOUND);
+        }
 
         if (blockRepository.existsByBlockerIdAndBlockedId(blockerId, blockedId)) {
             throw new CustomException(ErrorCode.ALREADY_BLOCKED_USER);
