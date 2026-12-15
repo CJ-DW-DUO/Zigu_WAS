@@ -222,4 +222,24 @@ class AuthSecurityBatch1Test {
         assertTrue(cookies.stream().anyMatch(c -> c.startsWith("refreshToken=") && c.contains("SameSite=Lax") && c.contains("HttpOnly")), cookies.toString());
         assertTrue(cookies.stream().filter(c -> c.startsWith("accessToken=")).allMatch(c -> c.contains("SameSite=Lax")), cookies.toString());
     }
+
+    // 재발급 응답의 쿠키도 같은 속성이어야 로그인 때 정한 SameSite 가 덮어써지지 않는다.
+    @Test
+    void 토큰을_재발급해도_쿠키는_SameSite_Lax() {
+        User user = User.builder().id(1L).email("a@snu.ac.kr").nickname("a").password("enc").univ(snu).build();
+        when(jwtUtil.extractRefreshTokenFromCookie(any())).thenReturn("old-refresh");
+        when(jwtUtil.isRefreshToken("old-refresh")).thenReturn(true);
+        when(jwtUtil.getEmailFromToken("old-refresh")).thenReturn("a@snu.ac.kr");
+        when(userRepository.findByEmail("a@snu.ac.kr")).thenReturn(Optional.of(user));
+        when(tokenService.getRefreshToken(1L)).thenReturn("old-refresh");
+        when(jwtUtil.createAccessToken(anyString())).thenReturn("new-access");
+        when(jwtUtil.createRefreshToken(anyString())).thenReturn("new-refresh");
+        MockHttpServletResponse res = new MockHttpServletResponse();
+
+        authService.reissueToken(new org.springframework.mock.web.MockHttpServletRequest(), res);
+
+        var cookies = res.getHeaders(HttpHeaders.SET_COOKIE);
+        assertTrue(cookies.stream().anyMatch(c -> c.startsWith("refreshToken=new-refresh") && c.contains("SameSite=Lax") && c.contains("HttpOnly")), cookies.toString());
+        assertTrue(cookies.stream().anyMatch(c -> c.startsWith("accessToken=new-access") && c.contains("SameSite=Lax")), cookies.toString());
+    }
 }
