@@ -17,6 +17,10 @@ spring:
     properties:
       mail.smtp.auth: true
       mail.smtp.starttls.enable: true
+      # 메일 서버가 응답하지 않을 때 요청 스레드가 무한정 붙잡히지 않도록 연결·읽기·쓰기 대기 시간(ms)을 제한
+      mail.smtp.connectiontimeout: 5000
+      mail.smtp.timeout: 5000
+      mail.smtp.writetimeout: 5000
 
 jwt:
   secret-key: ${SECRET_KEY}
