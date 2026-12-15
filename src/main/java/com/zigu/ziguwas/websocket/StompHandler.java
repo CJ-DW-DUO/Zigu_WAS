@@ -10,6 +10,7 @@ import com.zigu.ziguwas.security.JwtUtil;
 import lombok.RequiredArgsConstructor;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.MessageChannel;
+import org.springframework.messaging.simp.SimpMessageType;
 import org.springframework.messaging.simp.stomp.StompCommand;
 import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
 import org.springframework.messaging.support.ChannelInterceptor;
@@ -71,18 +72,35 @@ public class StompHandler implements ChannelInterceptor {
         // 접근자 객체
         StompHeaderAccessor accessor = StompHeaderAccessor.wrap(message);
 
-        // 연결 요청 시 JWT 토큰 검증
-        if (StompCommand.CONNECT == accessor.getCommand()) {
+        // 프레임 이름(StompCommand)이 아니라 종류(SimpMessageType)로 나눈다.
+        // 이름으로만 보면 STOMP(CONNECT 의 1.2 동의어)나 MESSAGE(서버가 구독자에게 보내는 프레임) 같은 다른 이름으로 검사를 건너뛸 수 있다.
+        SimpMessageType type = accessor.getMessageType();
+
+        // 연결 요청(CONNECT · STOMP) 시 JWT 토큰 검증
+        if (SimpMessageType.CONNECT == type) {
             handleConnect(accessor);
+            return message;
         }
 
+        // 하트비트와 연결 종료는 세션 정리에 필요하므로 로그인 여부와 상관없이 통과
+        if (SimpMessageType.HEARTBEAT == type || SimpMessageType.DISCONNECT == type) {
+            return message;
+        }
+
+        // 그 밖의 프레임은 CONNECT 로 로그인한 세션만 보낼 수 있다
+        requireLogin(accessor);
+
         // 해당 채팅방에 대해 구독 권한이 있는지 확인
-        if (StompCommand.SUBSCRIBE == accessor.getCommand()) {
+        if (SimpMessageType.SUBSCRIBE == type) {
             handleSubscribe(accessor);
         }
 
-        // 메시지 전송은 로그인한 세션이 정해진 /pub 주소로 보낼 때만 통과
-        if (StompCommand.SEND == accessor.getCommand()) {
+        // 메시지 전송은 SEND 프레임으로 정해진 /pub 주소에 보낼 때만 통과.
+        // 클라이언트가 MESSAGE 프레임을 보내면 브로커가 검사 없이 구독자에게 그대로 뿌리므로 거부한다.
+        if (SimpMessageType.MESSAGE == type) {
+            if (StompCommand.SEND != accessor.getCommand()) {
+                throw new CustomException(ErrorCode.UNAUTHORIZED_ACCESS);
+            }
             handleSend(accessor);
         }
 
@@ -165,14 +183,7 @@ public class StompHandler implements ChannelInterceptor {
         String chatRoomId = destination.substring(CHAT_ROOM_DESTINATION_PREFIX.length());
 
         // 3. 세션 정보에서 사용자 ID 꺼내기 (CONNECT 시점에 저장해 둔 값)
-        Map<String, Object> sessionAttributes = accessor.getSessionAttributes();
-
-        Long userId = sessionAttributes != null
-                ? (Long) sessionAttributes.get(SESSION_USER_ID) : null;
-
-        if (userId == null) {
-            throw new CustomException(ErrorCode.USER_NOT_FOUND);
-        }
+        Long userId = requireLogin(accessor);
 
         // 4. 이 채팅방의 참여자가 맞는지 검사 (나간 사용자는 구독할 수 없음)
         boolean isParticipant = chatParticipantRepository.existsByChatRoomIdAndUserIdAndLeftAtIsNull(
@@ -185,11 +196,26 @@ public class StompHandler implements ChannelInterceptor {
     }
 
     /**
-     * SEND 프레임의 보내는 사람과 목적지를 검증합니다.
+     * SEND 프레임의 목적지를 검증합니다. (보내는 사람이 로그인한 세션인지는 preSend 에서 이미 확인)
      *
      * @param accessor STOMP 헤더 접근자
      */
     private void handleSend(StompHeaderAccessor accessor) {
+
+        String destination = accessor.getDestination();
+
+        if (destination == null || !CHAT_SEND_DESTINATION.matcher(destination).matches()) {
+            throw new CustomException(ErrorCode.UNAUTHORIZED_ACCESS);
+        }
+    }
+
+    /**
+     * 세션에 CONNECT 때 심어둔 사용자 ID 를 꺼냅니다. 없으면(연결·인증하지 않은 세션) 거부합니다.
+     *
+     * @param accessor STOMP 헤더 접근자
+     * @return 세션 사용자 ID
+     */
+    private Long requireLogin(StompHeaderAccessor accessor) {
 
         Map<String, Object> sessionAttributes = accessor.getSessionAttributes();
 
@@ -200,10 +226,6 @@ public class StompHandler implements ChannelInterceptor {
             throw new CustomException(ErrorCode.USER_NOT_FOUND);
         }
 
-        String destination = accessor.getDestination();
-
-        if (destination == null || !CHAT_SEND_DESTINATION.matcher(destination).matches()) {
-            throw new CustomException(ErrorCode.UNAUTHORIZED_ACCESS);
-        }
+        return userId;
     }
 }
