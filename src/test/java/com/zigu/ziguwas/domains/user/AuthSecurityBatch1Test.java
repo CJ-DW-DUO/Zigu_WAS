@@ -14,6 +14,7 @@ import com.zigu.ziguwas.domains.user.service.AuthService;
 import com.zigu.ziguwas.exception.CustomException;
 import com.zigu.ziguwas.exception.ErrorCode;
 import com.zigu.ziguwas.kv.KeyValueService;
+import com.zigu.ziguwas.kv.RateLimiter;
 import com.zigu.ziguwas.security.JwtUtil;
 import com.zigu.ziguwas.security.TokenService;
 import org.junit.jupiter.api.BeforeEach;
@@ -54,6 +55,7 @@ class AuthSecurityBatch1Test {
     @Mock UserRepository userRepository;
     @Mock UniversityRepository universityRepository;
     @Mock KeyValueService keyValueService;
+    @Mock RateLimiter rateLimiter; // 로그인·메일 횟수 제한은 AuthRateLimitTest 에서 본다 (mock 은 횟수 0 으로 답해 제한에 걸리지 않는다)
     @Mock PasswordEncoder passwordEncoder;
     @Mock JwtUtil jwtUtil;
     @Mock TokenService tokenService;
@@ -208,14 +210,14 @@ class AuthSecurityBatch1Test {
     void 로그인하면_재설정_코드와_완료_표시를_모두_지우고_쿠키는_SameSite_Lax() throws Exception {
         redis.put("PWRESETDONE:a@snu.ac.kr", "DONE");
         User user = User.builder().id(1L).email("a@snu.ac.kr").nickname("a").password("enc").univ(snu).build();
-        when(userRepository.findByEmail("a@snu.ac.kr")).thenReturn(Optional.of(user));
+        when(userRepository.findWithUnivByEmail("a@snu.ac.kr")).thenReturn(Optional.of(user));
         when(passwordEncoder.matches(anyString(), anyString())).thenReturn(true);
         when(jwtUtil.createAccessToken(anyString())).thenReturn("access");
         when(jwtUtil.createRefreshToken(anyString())).thenReturn("refresh");
         LoginReqDto login = mapper.readValue("{\"email\":\"a@snu.ac.kr\",\"password\":\"Zigu123!@#\"}", LoginReqDto.class);
         MockHttpServletResponse res = new MockHttpServletResponse();
 
-        authService.tryLogin(login, res);
+        authService.tryLogin(login, res, "1.1.1.1");
 
         assertNull(redis.get("PWRESETDONE:a@snu.ac.kr"));
         var cookies = res.getHeaders(HttpHeaders.SET_COOKIE);

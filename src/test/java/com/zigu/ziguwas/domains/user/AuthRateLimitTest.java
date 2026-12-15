@@ -5,6 +5,7 @@ import com.zigu.ziguwas.domains.university.entity.University;
 import com.zigu.ziguwas.domains.university.repository.UniversityRepository;
 import com.zigu.ziguwas.domains.user.dto.auth.request.EmailReqDto;
 import com.zigu.ziguwas.domains.user.dto.auth.request.LoginReqDto;
+import com.zigu.ziguwas.domains.user.dto.auth.request.PasswordResetReqDto;
 import com.zigu.ziguwas.domains.user.entity.User;
 import com.zigu.ziguwas.domains.user.repository.UserRepository;
 import com.zigu.ziguwas.domains.user.service.AuthService;
@@ -158,6 +159,46 @@ class AuthRateLimitTest {
         // 다른 IP 에서도 같은 이메일은 잠겨 있고, 다른 이메일은 영향 없다
         assertEquals(ErrorCode.LOGIN_LOCKED, errorOf(() -> tryLogin("a@snu.ac.kr", "198.51.100.1")));
         assertEquals(ErrorCode.USER_NOT_FOUND, errorOf(() -> tryLogin("b@snu.ac.kr", "203.0.113.7")));
+    }
+
+    // 비밀번호 찾기(이메일 인증)까지 마치면 로그인 잠금이 풀려 새 비밀번호로 바로 로그인할 수 있다.
+    @Test
+    void 잠긴_계정은_비밀번호_재설정_뒤_바로_로그인할_수_있다() throws Exception {
+        when(passwordEncoder.matches(anyString(), anyString())).thenReturn(false);
+        for (int i = 0; i < 5; i++) {
+            assertEquals(ErrorCode.INCORRECT_PASSWORD, errorOf(() -> tryLogin("a@snu.ac.kr", "203.0.113.7")));
+        }
+        assertEquals(ErrorCode.LOGIN_LOCKED, errorOf(() -> tryLogin("a@snu.ac.kr", "203.0.113.7")));
+
+        // 이메일 인증을 마친 상태에서 새 비밀번호로 재설정 (대소문자·공백이 달라도 같은 계정)
+        keyValueService.setDataExpire("PWRESETDONE:a@snu.ac.kr", "DONE", 600_000);
+        when(userRepository.findByEmail("a@snu.ac.kr")).thenReturn(Optional.of(user));
+        when(passwordEncoder.encode(anyString())).thenReturn("new-enc");
+        authService.resetPassword(new ObjectMapper().readValue(
+                "{\"email\":\" A@snu.ac.kr \",\"newPassword\":\"Zigu123!@#\",\"confirmPassword\":\"Zigu123!@#\"}",
+                PasswordResetReqDto.class));
+
+        when(passwordEncoder.matches(anyString(), anyString())).thenReturn(true);
+        assertDoesNotThrow(() -> tryLogin("a@snu.ac.kr", "203.0.113.7"));
+        // 실패 횟수도 처음부터라 다시 4번 틀려도 잠기지 않는다
+        when(passwordEncoder.matches(anyString(), anyString())).thenReturn(false);
+        for (int i = 0; i < 4; i++) {
+            assertEquals(ErrorCode.INCORRECT_PASSWORD, errorOf(() -> tryLogin("a@snu.ac.kr", "203.0.113.7")));
+        }
+    }
+
+    // 재설정이 인증 없이 실패하면 잠금은 풀리지 않는다.
+    @Test
+    void 인증_안_된_재설정은_잠금을_풀지_않는다() throws Exception {
+        when(passwordEncoder.matches(anyString(), anyString())).thenReturn(false);
+        for (int i = 0; i < 5; i++) {
+            errorOf(() -> tryLogin("a@snu.ac.kr", "203.0.113.7"));
+        }
+
+        assertEquals(ErrorCode.EMAIL_NOT_VERIFIED, errorOf(() -> authService.resetPassword(new ObjectMapper().readValue(
+                "{\"email\":\"a@snu.ac.kr\",\"newPassword\":\"Zigu123!@#\",\"confirmPassword\":\"Zigu123!@#\"}",
+                PasswordResetReqDto.class))));
+        assertEquals(ErrorCode.LOGIN_LOCKED, errorOf(() -> tryLogin("a@snu.ac.kr", "203.0.113.7")));
     }
 
     @Test

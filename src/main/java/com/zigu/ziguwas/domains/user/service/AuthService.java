@@ -471,6 +471,10 @@ public class AuthService {
 
         // 5. 이미 발급된 refresh 토큰으로는 더 이상 재발급할 수 없게
         tokenService.deleteRefreshToken(user.getId());
+
+        // 6. 로그인 실패로 잠겨 있었다면 풀어 준다 — 이메일 인증까지 마친 본인이므로 새 비밀번호로 바로 로그인할 수 있어야 한다
+        keyValueService.deleteData(LOGIN_LOCK_PREFIX + email);
+        rateLimiter.reset(LOGIN_TRY_PREFIX + email);
     }
 
     /**
