@@ -1,12 +1,18 @@
 plugins {
     id 'java'
-    id 'org.springframework.boot' version '3.5.3'
+    id 'org.springframework.boot' version '3.5.16'
     id 'io.spring.dependency-management' version '1.1.7'
 }
 
 group = 'com.zigu'
 version = '0.0.1-SNAPSHOT'
 description = 'Zigu-WAS'
+
+// BOM(3.5.16) 기본값보다 높은 패치로 올리는 라이브러리 (보안 패치)
+ext['postgresql.version'] = '42.7.15'
+ext['commons-lang3.version'] = '3.20.0'
+ext['tomcat.version'] = '10.1.63'
+ext['jackson-bom.version'] = '2.21.10'
 
 java {
     toolchain {
@@ -47,7 +53,7 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-mail'
 
     // swagger
-    implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:2.8.9'
+    implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:2.8.17'
 
     // S3
     implementation 'com.amazonaws:aws-java-sdk-s3:1.12.771'
